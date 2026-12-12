@@ -1,7 +1,7 @@
 """Shared small/large native-coordinate map with viewport navigation."""
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt,QRectF,QSignalBlocker
+from PySide6.QtCore import Qt,QRectF,QSignalBlocker,QSettings
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QMenu,QMessageBox,QToolButton,QHBoxLayout
 from .basemap import BASEMAP_NAMES, BASEMAP_CREDITS
 from .qt_tiles import TileLayer
@@ -42,6 +42,9 @@ class TrackMap(pg.PlotWidget):
         self.active_track=None
         self._tracks=()
         self._track_cache={}
+        self.map_settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                                      "EchoDZPRO", "Map")
+        self.txt_button = None
         self._signature=None
         self.rectangle=None
         self.cross=None
@@ -88,6 +91,21 @@ class TrackMap(pg.PlotWidget):
         self.follow_button.setToolTip("Auto-center and zoom map to the visible acoustic interval")
         self.follow_button.toggled.connect(self.set_follow)
         row.addWidget(self.follow_button)
+        self.txt_button = QToolButton()
+        self.txt_button.setObjectName("txtMapDatum")
+        self.txt_button.setCheckable(True)
+        self.txt_button.setToolTip("Use WGS 84 longitude/latitude for this TXT on both maps only. "
+                                   "Remembered on this computer. Online maps request visible tiles.")
+        self.txt_button.hide()
+        self.txt_button.clicked.connect(self.set_txt_wgs84)
+        row.addWidget(self.txt_button)
+        self.retry_map = QToolButton()
+        self.retry_map.setText("Retry map")
+        self.retry_map.setToolTip("Some tiles could not be loaded. Check your connection or right-click to change provider.")
+        self.retry_map.hide()
+        self.retry_map.clicked.connect(self.tiles.retry)
+        self.tiles.unavailable.connect(self.retry_map.setVisible)
+        row.addWidget(self.retry_map)
         row.addStretch(1)
         self.credit_button=QToolButton()
         self.credit_button.setObjectName("mapCreditsButton")
@@ -97,6 +115,15 @@ class TrackMap(pg.PlotWidget):
         row.addWidget(self.credit_button)
         layout.addLayout(row)
         self.update_attribution()
+
+    def set_txt_wgs84(self, enabled):
+        entry = self.owner.session.active
+        if not entry or entry.profile.source.stream != "bubbles:txt":
+            return
+        self.map_settings.setValue("txt/" + entry.profile.source.sha256, bool(enabled))
+        self.map_settings.sync()
+        for view in dict.fromkeys((self, self.owner.track_plot)):
+            view.refresh_tracks()
 
     def set_follow(self,enabled):
         self.follow=bool(enabled)
@@ -164,7 +191,19 @@ class TrackMap(pg.PlotWidget):
         session=self.owner.session
         active=session.active
         pair=self.owner.plot.pair
-        signature=(tuple(e.profile for e in session.entries),active.id if active else None,session.project.rsd_crs if session.project else None,self.provider,self.basemap,pair)
+        confirmed = frozenset(e.profile.source.sha256 for e in session.entries
+                              if e.profile.source.stream == "bubbles:txt" and
+                              self.map_settings.value("txt/" + e.profile.source.sha256, False, type=bool))
+        if self.txt_button is not None:
+            p = active.profile if active else None
+            show = bool(p and p.source.stream == "bubbles:txt" and p.coordinates is not None
+                        and not p.coordinates.crs)
+            self.txt_button.setVisible(show)
+            if show:
+                checked = p.source.sha256 in confirmed
+                self.txt_button.setChecked(checked)
+                self.txt_button.setText("WGS 84" if checked else "Use WGS 84 map")
+        signature=(tuple(e.profile for e in session.entries),active.id if active else None,session.project.rsd_crs if session.project else None,self.provider,self.basemap,pair,confirmed)
         if signature==self._signature:
             self.update_viewport()
             self.refresh_marks()
@@ -179,7 +218,7 @@ class TrackMap(pg.PlotWidget):
         self._profile_tracks={}
         self._last_box=None
         self._last_hover=None
-        self._tracks,self.projected=project_tracks(session.entries,active,session.project,self._track_cache)
+        self._tracks,self.projected=project_tracks(session.entries,active,session.project,self._track_cache,confirmed)
         self.getViewBox().setAspectLocked(self.projected)
         p=self.owner.plot
         profiles=p.pair.profiles if p.pair is not None else (p.profile,)

@@ -104,7 +104,7 @@ def follow_bounds(box,*,factor=2.5,minimum=0.):
     return ((cx-w/2,cx+w/2),(cy-h/2,cy+h/2))
 
 
-def project_tracks(entries, active, project, cache=None):
+def project_tracks(entries, active, project, cache=None, txt_wgs84=()):
     """One map frame at a time. Explicitly referenced tracks may share
     Web Mercator; unreferenced tracks remain in their own native frame.
     Unknown coordinates must never be interpreted as a known CRS.
@@ -114,17 +114,23 @@ def project_tracks(entries, active, project, cache=None):
     from echodzpro.rsd_crs import effective_rsd_crs
     entries=tuple(entries)
     cache={} if cache is None else cache
-    keys={(e.profile,effective_rsd_crs(e.profile,project)) for e in entries}
+    def map_crs(p):
+        native = effective_rsd_crs(p, project)
+        if (not native and p.source.stream == "bubbles:txt" and p.source.sha256 in txt_wgs84
+                and p.coordinates is not None and p.coordinates.x_unit == p.coordinates.y_unit == "deg"):
+            return "EPSG:4326"
+        return native
+    keys={(e.profile,map_crs(e.profile)) for e in entries}
     for k in tuple(cache):
         if k not in keys:cache.pop(k)
     def get(e):
         p=e.profile
-        key=(p,effective_rsd_crs(p,project))
+        key=(p,map_crs(p))
         if key not in cache:
             native=native_track(p)
             mapped=None
             if native is not None and key[1] is not None:
-                try:mapped=projected_track(native,p,project)
+                try:mapped=projected_track(native,p,project,crs=key[1])
                 except Exception as exc:
                     from pyproj.exceptions import ProjError
                     if not isinstance(exc,(ValueError,RuntimeError,ProjError)):raise
@@ -135,7 +141,7 @@ def project_tracks(entries, active, project, cache=None):
     if mapped is not None or native is None:
         result=tuple((e.id,t) for e in entries if (t:=get(e)[1]) is not None)
         if result:return result,True
-    result=tuple((e.id,t) for e in entries if compatible(active.profile,e.profile)
+    result=tuple((e.id,t) for e in entries if compatible(active.profile,e.profile) and map_crs(active.profile)==map_crs(e.profile)
                  and (t:=get(e)[0]) is not None)
     return result,False
 

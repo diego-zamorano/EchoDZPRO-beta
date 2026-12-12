@@ -816,3 +816,47 @@ def test_dat_latlon_direction(window, tmp_path, monkeypatch, answer):
             assert c is None
         else:
             assert c.crs == "EPSG:4326" and c.x[0] == -73
+
+
+def test_txt_wgs84_maps(window, tmp_path, monkeypatch, qtbot):
+    from PySide6.QtCore import QSettings
+    from test_bubbles_txt import make
+    from echodzpro.readers.rsd_project import import_recording
+    from echodzpro.ui.qt_map import LargeMap
+    from echodzpro.ui.qt_tiles import TileLayer
+    from echodzpro.ui.basemap import visible_tiles
+    import numpy as np
+
+    def settings():
+        return QSettings(str(tmp_path/"map.ini"), QSettings.Format.IniFormat)
+    track = window.track_plot
+    track.map_settings = settings()
+    monkeypatch.setattr(TileLayer, "schedule", lambda self, *args: None)
+    project = import_recording(make(tmp_path)).project
+    profile = project.entries[0].profile
+    window.attach_project(project)
+    assert not track.projected and not track.tiles.enabled
+    assert track.txt_button.isVisible()
+    track.txt_button.click()
+    assert track.projected and track.tiles.enabled
+    assert profile.coordinates.crs is None
+    assert settings().value("txt/"+profile.source.sha256, False, type=bool)
+    rect = track.getViewBox().sceneBoundingRect()
+    keys = visible_tiles(track.getViewBox().viewRange(), rect.width(), rect.height())
+    assert keys
+    for key in keys:
+        track.tiles.cache["satellite",key] = np.full((256,256,4), 255, dtype=np.uint8)
+    track.tiles.failed.add(keys[0])
+    track.tiles.update()
+    assert track.retry_map.isVisible()
+    track.retry_map.click()
+    track.tiles.update()
+    assert not track.retry_map.isVisible() and set(track.tiles.items) == set(keys)
+    big = LargeMap(window)
+    qtbot.addWidget(big)
+    big.map.map_settings = settings()
+    big.map.refresh_tracks()
+    assert big.map.projected and big.map.txt_button.isChecked()
+    big.map.txt_button.click()
+    assert not track.projected and not big.map.projected
+    assert not track.tiles.items and not track.tiles.enabled

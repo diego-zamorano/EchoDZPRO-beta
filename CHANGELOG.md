@@ -1,3 +1,7 @@
+# EchoDZPRO v0.29.3
+
+Explicit per-source WGS 84 map display for unreferenced Bubbles TXT. Share the choice between overview and detail maps, retain native data and preserve tile colours. Retry failed visible tiles from the map toolbar.
+
 # EchoDZPRO v0.29.2
 
 Read headerless *_LatLon.csv with trace validation. Ask for DAT direction confirmation before linking these coordinates. Preserve original sample order. Extend real profile and Qt tests.

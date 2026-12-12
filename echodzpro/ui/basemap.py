@@ -8,9 +8,9 @@ from echodzpro.rsd_crs import effective_rsd_crs
 WORLD=math.pi*6378137
 MAX_LAT=85.05112878
 
-def projected_track(track,profile,project):
+def projected_track(track,profile,project,*,crs=None):
     """Project explicitly referenced native track for map only; do not alter profile."""
-    crs=effective_rsd_crs(profile,project)
+    crs=crs or effective_rsd_crs(profile,project)
     if not crs:return None
     from pyproj import CRS
     source=CRS.from_user_input(crs)

@@ -1,0 +1,5 @@
+# EchoDZPRO v0.29.3 — Mapa de perfiles TXT
+
+La captura almacena longitud y latitud en grados. Si falta el datum, el control Use WGS 84 map permite confirmarlo por archivo para el mapa. Se recuerda mediante el SHA-256 del contenido en las preferencias locales de EchoDZPRO. No modifica coordenadas, identificadores, CRS del proyecto, archivos de adquisición ni cálculos físicos. La proyección Web Mercator se utiliza solo para visualizar las teselas. EPSG:32718 corresponde a las coordenadas métricas de Dickson.
+
+La prueba de Windows pasó con 704 casos, sin fallos ni omisiones, en 66,94 segundos. El arranque Qt y diez casos seleccionados adicionales pasaron en Windows nativo. Se verificó la sincronización con el mapa ampliado, el cambio reversible, las teselas locales y el reintento de carga. Con autorización del operador se abrió el TXT de Dickson con Qt y se comprobó visualmente la traza sobre la imagen de Esri World Imagery. Cuatro teselas visibles cargadas, cero pendientes y cero fallidas. No se incluyen imágenes ni coordenadas de adquisición en la entrega.

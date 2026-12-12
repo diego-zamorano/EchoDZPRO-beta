@@ -2,12 +2,19 @@
 from collections import OrderedDict
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QObject,QTimer,QUrl,QRectF,QStandardPaths
+from PySide6.QtCore import QObject,Signal,QTimer,QUrl,QRectF,QStandardPaths
 from PySide6.QtGui import QImage
 from PySide6.QtNetwork import QNetworkAccessManager,QNetworkDiskCache,QNetworkRequest,QNetworkReply
 from .basemap import visible_tiles,tile_rect,tile_url
 
 class TileLayer(QObject):
+    unavailable = Signal(bool)
+
+    def retry(self):
+        self.failed.clear()
+        self.unavailable.emit(False)
+        self.schedule()
+
     def __init__(self,plot):
         super().__init__(plot)
         self.plot=plot
@@ -33,6 +40,7 @@ class TileLayer(QObject):
 
     def stop(self):
         self.enabled=False
+        self.unavailable.emit(False)
         self.generation+=1
         self.timer.stop()
         self.wanted.clear()
@@ -52,6 +60,7 @@ class TileLayer(QObject):
         rect=self.plot.getViewBox().sceneBoundingRect()
         keys=set(visible_tiles(self.plot.getViewBox().viewRange(),rect.width(),rect.height()))
         self.wanted=keys
+        self.unavailable.emit(bool(keys & self.failed))
         for k in set(self.items)-keys:self.plot.removeItem(self.items.pop(k))
         for k in set(self.pending)-keys:self.pending[k].abort()
         for k in sorted(keys):
@@ -88,11 +97,14 @@ class TileLayer(QObject):
             self.cache[(self.provider,k)]=data
             while len(self.cache)>64:self.cache.popitem(last=False)
             self.draw(k,data)
-        finally:reply.deleteLater()
+        finally:
+            reply.deleteLater()
+            if generation == self.generation and self.enabled:
+                self.unavailable.emit(bool(self.wanted & self.failed))
 
     def draw(self,k,data):
         if k in self.items or not self.enabled:return
-        item=pg.ImageItem(np.flip(data,axis=0).copy(),axisOrder="row-major")
+        item=pg.ImageItem(np.flip(data,axis=0).copy(),axisOrder="row-major",autoLevels=False)
         item.setRect(QRectF(*tile_rect(*k)))
         item.setZValue(-100)
         self.plot.addItem(item,ignoreBounds=True)

@@ -1,4 +1,8 @@
-# EchoDZPRO v0.29.2 - Bubbles geographic CSV
+# EchoDZPRO v0.29.3 - TXT location map
+
+For a Bubbles TXT known to use WGS 84 latitude and longitude, click **Use WGS 84 map** below the track. The selection applies only to this file's maps on this computer. Click WGS 84 again to clear it. Right-click the map to choose satellite imagery, street map or track only. Online maps send visible tile indices to the provider. Retry map appears when downloads fail.
+
+## v0.29.2 - Bubbles geographic CSV
 
 Attach a headerless *_LatLon.csv in latitude, longitude, elevation (m), trace (1...N) order. For DAT, verify trace direction before attaching GPS. Reversed exports require a separately verified coordinate table in DAT order. See docs/validacion_v0_29_2.md.
 
