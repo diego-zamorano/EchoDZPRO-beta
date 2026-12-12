@@ -1,0 +1,99 @@
+"""Asynchronous, viewport-only OSM raster layer. No requests unless enabled."""
+from collections import OrderedDict
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import QObject,QTimer,QUrl,QRectF,QStandardPaths
+from PySide6.QtGui import QImage
+from PySide6.QtNetwork import QNetworkAccessManager,QNetworkDiskCache,QNetworkRequest,QNetworkReply
+from .basemap import visible_tiles,tile_rect,tile_url
+
+class TileLayer(QObject):
+    def __init__(self,plot):
+        super().__init__(plot)
+        self.plot=plot
+        self.enabled=False
+        self.provider="satellite"
+        self.generation=0
+        self.items={}
+        self.pending={}
+        self.cache=OrderedDict()
+        self.wanted=set()
+        self.failed=set()
+        self.network=QNetworkAccessManager(self)
+        self.disk=QNetworkDiskCache(self.network)
+        self.disk.setCacheDirectory(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation)+"/EchoDZPRO/basemaps")
+        self.disk.setMaximumCacheSize(64*1024*1024)
+        self.network.setCache(self.disk)
+        self.timer=QTimer(self);self.timer.setSingleShot(True)
+        self.timer.setInterval(400);self.timer.timeout.connect(self.update)
+        plot.getViewBox().sigRangeChanged.connect(self.schedule)
+
+    def schedule(self,*args):
+        if self.enabled:self.timer.start()
+
+    def stop(self):
+        self.enabled=False
+        self.generation+=1
+        self.timer.stop()
+        self.wanted.clear()
+        for reply in list(self.pending.values()):reply.abort()
+        self.pending.clear()
+        for item in self.items.values():self.plot.removeItem(item)
+        self.items.clear()
+        self.failed.clear()
+
+    def start(self,provider="satellite"):
+        self.provider=provider
+        self.enabled=True
+        self.schedule()
+
+    def update(self):
+        if not self.enabled or not self.plot.isVisible():return
+        rect=self.plot.getViewBox().sceneBoundingRect()
+        keys=set(visible_tiles(self.plot.getViewBox().viewRange(),rect.width(),rect.height()))
+        self.wanted=keys
+        for k in set(self.items)-keys:self.plot.removeItem(self.items.pop(k))
+        for k in set(self.pending)-keys:self.pending[k].abort()
+        for k in sorted(keys):
+            if k in self.items or k in self.pending or k in self.failed:continue
+            key=(self.provider,k)
+            if key in self.cache:
+                self.cache.move_to_end(key);self.draw(k,self.cache[key]);continue
+            z,x,y=k
+            request=QNetworkRequest(QUrl(tile_url(self.provider,z,x,y)))
+            from echodzpro import __version__
+            request.setRawHeader(b"User-Agent",f"EchoDZPRO/{__version__} (University of Chile sonar viewer)".encode())
+            if self.provider=="satellite":
+                request.setAttribute(QNetworkRequest.Attribute.CacheSaveControlAttribute,False)
+            request.setTransferTimeout(10000)
+            reply=self.network.get(request)
+            self.pending[k]=reply
+            reply.finished.connect(lambda k=k,r=reply,g=self.generation:self.finished(k,r,g))
+
+    def finished(self,k,reply,generation):
+        try:
+            if self.pending.get(k) is reply:self.pending.pop(k,None)
+            if generation!=self.generation or not self.enabled or k not in self.wanted:return
+            if reply.error()!=QNetworkReply.NetworkError.NoError:
+                self.failed.add(k)
+                if len(self.failed)>128:self.failed.clear()
+                return
+            if reply.bytesAvailable()>2*1024*1024:
+                self.failed.add(k);return
+            image=QImage.fromData(reply.readAll())
+            if image.isNull() or image.width()!=256 or image.height()!=256:
+                self.failed.add(k);return
+            image=image.convertToFormat(QImage.Format.Format_RGBA8888)
+            data=np.frombuffer(image.constBits(),np.uint8).reshape(256,image.bytesPerLine())[:,:1024].reshape(256,256,4).copy()
+            self.cache[(self.provider,k)]=data
+            while len(self.cache)>64:self.cache.popitem(last=False)
+            self.draw(k,data)
+        finally:reply.deleteLater()
+
+    def draw(self,k,data):
+        if k in self.items or not self.enabled:return
+        item=pg.ImageItem(np.flip(data,axis=0).copy(),axisOrder="row-major")
+        item.setRect(QRectF(*tile_rect(*k)))
+        item.setZValue(-100)
+        self.plot.addItem(item,ignoreBounds=True)
+        self.items[k]=item

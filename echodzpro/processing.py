@@ -1,0 +1,213 @@
+"""Immutable, ordered pointwise processing recipes; original is never editable.
+
+Pointwise layers and trace-local seismic filters. Time filters require full traces.
+"""
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from numbers import Real
+import math
+import numpy as np
+from . import filters1d, gains
+
+PARAMS = {**filters1d.PARAMS, **gains.PARAMS}
+
+class Operation(StrEnum):
+    GAIN = "Gain"
+    OFFSET = "Offset"
+    DC = 'Remove DC'
+    DEWOW = 'Dewow'
+    FFT_BP = 'FFT Band-pass'
+    FFT_LP = 'FFT Low-pass'
+    FFT_HP = 'FFT High-pass'
+    BUTTER_BP = 'Butterworth Band-pass'
+    BUTTER_LP = 'Butterworth Low-pass'
+    BUTTER_HP = 'Butterworth High-pass'
+    NOTCH = 'Notch'
+    MEAN_TIME = 'Mean Time'
+    MEDIAN_TIME = 'Median Time'
+    AGC = "AGC-Gain"
+    EXP = "Energy decay"
+    POWER = "Gain function"
+    NORMALIZE = "Trace normalize"
+    HORIZONTAL = "X-distance decay(db)"
+
+
+def number(value):
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError("Layer parameter must be a real number.")
+    v = float(value)
+    if not math.isfinite(v) or abs(v)>1e12:
+        raise ValueError("Layer parameter must be finite and within +/-1e12.")
+    return v
+
+@dataclass(frozen=True, slots=True)
+class Layer:
+    id: int
+    operation: Operation
+    value: float | tuple[float,...]
+    visible: bool = True
+    locked: bool = False
+
+    def __post_init__(self):
+        if type(self.id) is not int or self.id<1:
+            raise ValueError("Positive layer ID required.")
+        object.__setattr__(self,"operation",Operation(self.operation))
+        if self.operation in PARAMS:
+            if not isinstance(self.value,(tuple,list)) or len(self.value)!=len(PARAMS[self.operation]):
+                raise ValueError("Invalid filter parameter count.")
+            object.__setattr__(self,"value",tuple(number(x) for x in self.value))
+        else:
+            object.__setattr__(self,"value",number(self.value))
+        if type(self.visible) is not bool or type(self.locked) is not bool:
+            raise TypeError("Layer flags must be Boolean.")
+
+@dataclass(frozen=True, slots=True)
+class Stack:
+    layers: tuple[Layer,...] = ()
+    next_id: int = 1
+
+    def __post_init__(self):
+        if not isinstance(self.layers,tuple) or len(self.layers)>128 or any(not isinstance(l,Layer) for l in self.layers):
+            raise ValueError("Invalid processing stack (maximum 128 layers).")
+        ids=[l.id for l in self.layers]
+        if len(ids)!=len(set(ids)) or type(self.next_id) is not int or self.next_id<=max(ids,default=0):
+            raise ValueError("Invalid layer IDs.")
+
+    def get(self,id):
+        if type(id) is not int or id<=0:
+            raise ValueError("ORIGINAL is protected.")
+        for layer in self.layers:
+            if layer.id==id:
+                return layer
+        raise KeyError(id)
+
+    def add(self,operation,value):
+        return Stack(self.layers+(Layer(self.next_id,operation,value),),self.next_id+1)
+
+    def properties(self,id,**changes):
+        l=self.get(id)
+        if not set(changes)<= {"value","visible","locked"}:
+            raise ValueError("Unknown editable layer property.")
+        if l.locked and "value" in changes:
+            raise ValueError("Unlock layer before changing its parameter.")
+        return replace(self,layers=tuple(replace(l,**changes) if x.id==id else x for x in self.layers))
+
+    def remove(self,id):
+        if self.get(id).locked:
+            raise ValueError("Unlock layer before deleting.")
+        return replace(self,layers=tuple(l for l in self.layers if l.id!=id))
+
+    def move(self,id,delta):
+        l=self.get(id)
+        if type(delta) is not int or delta not in (-1,1):
+            raise ValueError("Move must be one position.")
+        a=list(self.layers);i=a.index(l);j=i+delta
+        if not 0<=j<len(a):
+            return self
+        if l.locked or a[j].locked:
+            raise ValueError("Cannot move or cross a locked layer.")
+        a[i],a[j]=a[j],a[i]
+        return replace(self,layers=tuple(a))
+
+    @property
+    def full_trace(self):
+        return any(l.visible and l.operation in PARAMS for l in self.layers)
+
+    def validate_profile(self,profile):
+        if any(l.operation in PARAMS for l in self.layers):
+            fs=filters1d.sample_rate(profile)
+            for l in self.layers:
+                if l.operation in filters1d.PARAMS:filters1d.validate(l.operation,l.value,fs,profile.shape[0])
+                elif l.operation in gains.PARAMS:gains.validate(l.operation,l.value,fs,profile.shape[0])
+            if any(l.operation == gains.HORIZONTAL for l in self.layers):gains.profile_distance(profile)
+
+    def distance(self,profile):
+        return gains.profile_distance(profile) if any(l.visible and l.operation==gains.HORIZONTAL for l in self.layers) else None
+
+    def paste(self,source):
+        """Append portable recipes with fresh IDs; no source data copied."""
+        if not isinstance(source,Stack):raise TypeError("Expected Stack.")
+        rows=tuple(replace(l,id=self.next_id+i) for i,l in enumerate(source.layers))
+        return Stack(self.layers+rows,self.next_id+len(rows))
+
+    def evaluate(self,data,valid=None,*,fs=None,distance=None):
+        """Derived float64 copy, NaN for invalid/overflow; never fill missing data."""
+        a=np.array(data,dtype=np.float64,copy=True)
+        if valid is not None:
+            v=np.asarray(valid)
+            if v.shape!=a.shape or v.dtype.kind!="b":
+                raise ValueError("Invalid mask.")
+            a[~v]=np.nan
+        a[~np.isfinite(a)]=np.nan
+        with np.errstate(over="ignore",invalid="ignore"):
+            for l in self.layers:
+                if l.visible:
+                    if l.operation is Operation.GAIN:
+                        a*=l.value
+                    elif l.operation is Operation.OFFSET:
+                        a+=l.value
+                    elif l.operation in gains.PARAMS:
+                        a=gains.apply(l.operation,l.value,fs,a,distance=distance)
+                    else:
+                        a=filters1d.apply(l.operation,l.value,fs,a)
+                    a[~np.isfinite(a)]=np.nan
+        return a
+
+    def dump(self):
+        return {"next_id":self.next_id,"layers":[{"id":l.id,"operation":str(l.operation),
+                "value":list(l.value) if isinstance(l.value,tuple) else l.value,"visible":l.visible,"locked":l.locked} for l in self.layers]}
+
+    @classmethod
+    def load(cls,obj):
+        if not isinstance(obj,dict) or set(obj)!={"next_id","layers"} or not isinstance(obj["layers"],list) or len(obj["layers"])>128:
+            raise ValueError("Invalid processing manifest.")
+        rows=[]
+        for row in obj["layers"]:
+            if not isinstance(row,dict) or set(row)!={"id","operation","value","visible","locked"}:
+                raise ValueError("Invalid layer record.")
+            rows.append(Layer(**row))
+        return cls(tuple(rows),obj["next_id"])
+
+class LayerHistory:
+    """Bounded recipe-only history. Separate from picking commands."""
+    def __init__(self,stack=None,max_commands=100):
+        if type(max_commands) is not int or not 0<=max_commands<=1000:
+            raise ValueError("Invalid processing history limit.")
+        self._current=Stack() if stack is None else stack
+        if not isinstance(self._current,Stack):
+            raise TypeError("Expected Stack.")
+        self._limit=max_commands
+        self._undo=[];self._redo=[];self._busy=False
+    @property
+    def current(self): return self._current
+    @property
+    def can_undo(self): return bool(self._undo)
+    @property
+    def can_redo(self): return bool(self._redo)
+    def apply(self,operation):
+        if self._busy: raise RuntimeError("Reentrant processing command.")
+        self._busy=True
+        try:
+            before=self._current
+            high=max([before.next_id]+[s.next_id for s in self._redo])
+            base=before if high==before.next_id else replace(before,next_id=high)
+            after=operation(base)
+            if after==base: return before
+            if not isinstance(after,Stack): raise TypeError("Expected Stack.")
+            if after==self._current: return self._current
+            if not self._limit: raise ValueError("Processing history disabled.")
+            self._undo=(self._undo+[self._current])[-self._limit:]
+            self._redo=[];self._current=after
+            return after
+        finally:
+            self._busy=False
+    def undo(self):
+        if self._busy: raise RuntimeError("Reentrant processing command.")
+        if self._undo:
+            self._redo.append(self._current);self._current=self._undo.pop()
+        return self._current
+    def redo(self):
+        if self._busy: raise RuntimeError("Reentrant processing command.")
+        if self._redo:
+            self._undo.append(self._current);self._current=self._redo.pop()
+        return self._current

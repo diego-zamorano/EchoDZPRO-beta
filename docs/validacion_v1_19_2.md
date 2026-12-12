@@ -1,0 +1,10 @@
+# v1.19.2 — Startup, palettes and synchronized acquisition views
+
+## Verification
+- Python 3.13.5 x64, Linux. Core regression: 443 passed, 4 skipped (optional complete RSD checks), 46.52 s; original MATLAB archive and real Bubbles TXT configured.
+- Five new tests: palette count/reversal, PNG reversal/NoData/source preservation, cross-modality acquisition window, saved transverse window/full extent, splash asset/credits.
+- Separate real RSD prefix test (first 4,096 structurally complete records, temporary copy, independent header/footer boundary scan): Traditional 1,022; ClearVu 1,024; Port 1,023; Starboard 1,023; combined SideVu 1,471 rows. Common byte coordinate interval [7105872,11148904] retained through Traditional–ClearVu–SideVu–Traditional to < 2e-9 bytes numerical difference. This checks numerical mapping, not spatial registration accuracy or identical pings. The mounted source was incomplete (272039936 bytes); original not modified.
+- Qt not available in this runtime. 38 Qt tests remain to execute on Windows (including three new tests). Startup smoke now checks maximization. Actual splash, palette popup and keyboard/mouse behavior need Windows acceptance.
+- Splash icon extracted from a headless render of the original Java vector artwork embedded in SonarDZPRO_v3_122/Modules/private/sonarSplashCreate291.m, using its preview method; EchoDZPRO typography and background rebuilt in Qt. No Java required at runtime. No separate logo attachment was available.
+- No new runtime dependency or scientific profile schema change. Startup uses maximized window, not exclusive borderless fullscreen; minimum splash display of 900 ms. Native byte-offset mapping is not a GPS or absolute-time alignment; missing coverage and incompatible axes can limit correspondence. Inverse only changes visual lookup tables, not amplitudes.
+- An initial new synthetic test erroneously assumed all display axes were indices; corrected to use the actual affine acquisition-time axis. Final core suite passed.

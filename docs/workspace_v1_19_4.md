@@ -1,0 +1,7 @@
+# Workspace v1.19.4
+- File: Open RSD, Load Project, Save Project, Export. Open RSD accepts one or more files; the old synthetic and inspection routines remain internal for regression, not visible in File.
+- Edit: Ctrl+Z / Ctrl+Shift+Z remain horizon undo/redo. Independent processing undo/redo remain in Processing.
+- View controls below acoustic plot; left eraser edits picks, not acoustic amplitudes. Flip removed from UI. Cut/merge/brush still planned, disabled.
+- Latest processing layer displayed first; ORIGINAL is locked and visible at bottom. Move up means later in calculation. Eye and lock per row.
+- Right pane horizontal splitter and vertical map/processing splitter. Map starts wider.
+- Optional OSM base map checkbox is initially off for acquisition privacy. Only visible tiles are requested, max 16 per viewport, debounced 400 ms, HTTPS, Qt disk cache 64 MiB honoring server expiry, 64 tile in-memory cache, transfer timeout 10 s. No prefetch or bulk downloads. Attribution link visible when enabled. Terms: https://operations.osmfoundation.org/policies/tiles/. Geographic area (tile indices) is transmitted to the provider, not sonar data. Explicit RSD datum used to transform native geographic coordinates to EPSG:3857 for display only. Missing/invalid CRS, polar and invalid transformation retain native track. No connection or failed tiles leave track visible. Basemap is street cartography, not satellite imagery. Live network and Qt pending on Windows.

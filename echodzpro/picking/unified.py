@@ -1,0 +1,165 @@
+"""Shared vertical-profile picking adapter; sonar and signed-waveform strategies."""
+from dataclasses import dataclass
+import math
+import numpy as np
+from scipy.interpolate import PchipInterpolator
+from scipy.signal import savgol_filter
+from scipy.ndimage import median_filter
+from echodzpro.domain import Modality, AxisKind
+from echodzpro.domain.identity import index
+from .catalog import Pick, Provenance, _FACTORS
+from . import rsd
+
+@dataclass(frozen=True, slots=True)
+class SeismicDetection:
+    corridor_ms: float = 10.
+    contrast: float = .25
+    smooth_traces: int = 21
+    polarity: str = "Auto"
+    def __post_init__(self):
+        if not math.isfinite(self.corridor_ms) or self.corridor_ms <= 0 or not math.isfinite(self.contrast) or not 0 <= self.contrast <= 1:
+            raise ValueError("Invalid seismic search parameters.")
+        if type(self.smooth_traces) is not int or self.smooth_traces not in range(3,102,2) or self.polarity not in ("Auto","Positive","Negative","Absolute"):
+            raise ValueError("Invalid seismic smoothing or polarity.")
+
+def display_factor(p,g):
+    """Canonical pick units per displayed coordinate; reject index fallback."""
+    if g is None or g.side or p.modality is Modality.SIDEVU:return None
+    label=g.y.label
+    if p.modality is Modality.SEISMICS:
+        if not label.startswith("TWT ("):return None
+    elif not label.startswith(("Acoustic range (","Depth (")):return None
+    return _FACTORS.get(label.rsplit("(",1)[-1].rstrip(")"))
+
+def axis(p):
+    a=next((a for a in p.sample_axes if a.kind is AxisKind.TWO_WAY_TIME),None)
+    if p.modality is not Modality.SEISMICS or a is None:raise ValueError("A calibrated vertical TWT axis is required.")
+    return a.values.astype(float)*_FACTORS[a.unit]
+
+def native_pick(p,j,i):
+    if p.modality is not Modality.SEISMICS:return rsd.native_pick(p,j,i)
+    j,i=index(j,"Trace position"),index(i,"Sample position")
+    d=axis(p)
+    if j>=p.shape[1] or i>=len(d) or not p.valid_mask[i,j] or not np.isfinite(d[i]) or d[i]<0:
+        raise ValueError("Select a valid native sample.")
+    return p.key_at(j),Pick(float(d[i]))
+
+def _anchors(p,anchors,max_traces,max_cells):
+    points={}
+    for j,i in anchors:
+        j,i=index(j,"Trace position"),index(i,"Sample position")
+        points[j]=(i,native_pick(p,j,i)[1])
+    js=sorted(points)
+    if not js:raise ValueError("Choose at least one anchor.")
+    n=js[-1]-js[0]+1
+    if n>max_traces or n*p.shape[0]>max_cells:raise ValueError("Picking interval too large; choose closer anchors.")
+    return js,points
+
+def _supported(d,mask,j,v):
+    # Use original adjacent samples, never bridge an invalid axis coordinate.
+    if not np.isfinite(v) or v<0:return False
+    if len(d)>1 and d[0]>d[-1]:d,mask=d[::-1],mask[::-1,:]
+    if not np.isfinite(d).all():return False
+    k=int(np.searchsorted(d,v))
+    if k<len(d) and d[k]==v:return bool(mask[k,j])
+    return bool(0<k<len(d) and mask[k-1,j] and mask[k,j])
+
+def manual_segment(p,anchors,*,max_traces=4000,max_cells=16_000_000):
+    if p.modality is not Modality.SEISMICS:
+        return rsd.manual_segment(p,anchors,max_traces=min(max_traces,2000),max_cells=min(max_cells,4_000_000))
+    js,points=_anchors(p,anchors,max_traces,max_cells)
+    if len(js)==1:return ((p.key_at(js[0]),points[js[0]][1]),)
+    cols=np.arange(js[0],js[-1]+1);d=axis(p);mask=p.valid_mask
+    guide=PchipInterpolator(js,[points[j][1].value for j in js])(cols)
+    return tuple((p.key_at(int(j)),points[j][1] if j in points else
+                  Pick(float(v),Provenance.INTERPOLATED) if _supported(d,mask,j,v) else None)
+                 for j,v in zip(cols,guide))
+
+def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cells=16_000_000):
+    """Anchor-constrained sparse Viterbi on native signed wavelet extrema.
+
+    Contrast is measured relative to the local median and anchor strength.
+    No inferred tails, no interpolation across unsupported traces. The path
+    minimizes lateral residual changes; candidates are limited to 32 per trace.
+    Inspired by smartTrack288, not a bit-identical port of its FFT/onset detector.
+    """
+    js,points=_anchors(p,anchors,max_traces,max_cells)
+    if len(js)<2:raise ValueError("Choose at least two distinct traces.")
+    d=axis(p);mask=p.valid_mask
+    if len(d)<3 or not np.isfinite(d).all() or not (np.all(np.diff(d)>0) or np.all(np.diff(d)<0)):
+        raise ValueError("Smart Picking requires a complete monotonic TWT axis.")
+    step=float(np.median(abs(np.diff(d))))
+    radius=config.corridor_ms
+    def band(j,center):
+        a=p.amplitudes[:,j].astype(float)
+        good=mask[:,j]&np.isfinite(a)
+        b=good&(abs(d-center)<=radius)
+        if b.sum()<3:return a,good,b,0.,0.
+        base=float(np.median(a[b]))
+        sig=1.4826*float(np.median(abs(a[b]-base)))
+        return a,good,b,base,sig
+    contrasts=[]
+    for j in js:
+        i,pick=points[j];a,good,b,base,sig=band(j,pick.value)
+        contrasts.append(float(a[i]-base))
+    pol=config.polarity
+    if pol=="Auto":
+        pol="Positive" if all(v>0 for v in contrasts) else "Negative" if all(v<0 for v in contrasts) else "Absolute"
+    def signed(a):
+        return a if pol=="Positive" else -a if pol=="Negative" else abs(a)
+    ref=float(np.median(signed(np.array(contrasts))))
+    if ref<=np.finfo(float).tiny:raise ValueError("Anchors contain no matching reflection contrast.")
+    cols=np.arange(js[0],js[-1]+1)
+    guide=np.interp(cols,js,[points[j][1].value for j in js])
+    candidates=[]; scores=[]
+    for j,g in zip(cols,guide):
+        if j in points:
+            candidates.append(np.array([points[j][0]],dtype=int));scores.append(np.zeros(1));continue
+        a,good,b,base,sig=band(j,g)
+        v=signed(a-base)
+        k=np.flatnonzero(b[1:-1]&good[:-2]&good[2:]&
+            (v[1:-1]>=v[:-2])&(v[1:-1]>=v[2:])&
+            (v[1:-1]>=max(config.contrast*ref,2*sig,np.finfo(float).tiny)))+1
+        score=np.minimum(5.,v[k]/ref)-.8*((d[k]-g)/radius)**2
+        if len(k)>32:
+            ix=np.argsort(-score,kind="stable")[:32]; k,score=k[ix],score[ix]
+        candidates.append(k);scores.append(score)
+    raw=np.full(len(cols),np.nan)
+    valid=np.array([i for i,k in enumerate(candidates) if len(k)],dtype=int)
+    # Gap-separated runs, each containing fixed anchor candidates when present.
+    # Transitions penalize changes in deviation from the anchor guide.
+    scale=max(step,radius/8)
+    for run in np.split(valid,np.flatnonzero(np.diff(valid)>1)+1):
+        if not len(run):continue
+        score=scores[run[0]].copy();back=[]
+        for prev,cur in zip(run[:-1],run[1:]):
+            delta=(d[candidates[cur]][None,:]-guide[cur])-(d[candidates[prev]][:,None]-guide[prev])
+            costs=score[:,None]-1.2*(delta/scale)**2
+            b=np.argmax(costs,axis=0);back.append(b)
+            score=costs[b,np.arange(len(b))]+scores[cur]
+        k=int(np.argmax(score))
+        for t in range(len(run)-1,-1,-1):
+            i=run[t];raw[i]=d[candidates[i][k]]
+            if t:k=int(back[t-1][k])
+    out=raw.copy()
+    for run in np.split(valid,np.flatnonzero(np.diff(valid)>1)+1):
+        win=min(config.smooth_traces,2*((len(run)-1)//2)+1)
+        if win<5:continue
+        sm=savgol_filter(median_filter(raw[run],size=5,mode="nearest"),win,2)
+        for q,i in enumerate(run):
+            j=int(cols[i])
+            if j in points:continue
+            lo=max(raw[i]-2*step,guide[i]-radius);hi=min(raw[i]+2*step,guide[i]+radius)
+            v=float(np.clip(sm[q],lo,hi))
+            if _supported(d,mask,j,v):out[i]=v
+    return tuple((p.key_at(int(j)),points[j][1] if j in points else
+                  Pick(float(v),Provenance.SMART) if np.isfinite(v) else None)
+                 for j,v in zip(cols,out))
+
+def smart_anchors(p,anchors,*,sonar_config=rsd.Detection(),seismic_config=SeismicDetection()):
+    if p.modality is Modality.SEISMICS:return seismic_smart(p,anchors,config=seismic_config)
+    return rsd.smart_anchors(p,anchors,config=sonar_config)
+
+def apply_updates(catalog,horizon,updates):
+    if catalog.profile.modality is Modality.SEISMICS:return catalog.edit(horizon,updates)
+    return rsd.apply_updates(catalog,horizon,updates)

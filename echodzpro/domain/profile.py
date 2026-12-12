@@ -1,0 +1,177 @@
+"""Universal 2D profile; a single original source/stream, samples × traces."""
+from dataclasses import dataclass
+from enum import StrEnum
+from types import MappingProxyType
+import numpy as np
+from .arrays import FrozenArray
+from .coordinates import Axis, AxisKind, NativeCoordinates
+from .identity import SourceIdentity, TraceKey, index, text
+
+
+class Modality(StrEnum):
+    TRADITIONAL = "Traditional"
+    CLEARVU = "ClearVu"
+    SIDEVU = "SideVu"
+    SEISMICS = "Seismics"
+
+
+_SAMPLE_KINDS = frozenset(AxisKind) - {AxisKind.ACQUISITION_TIME}
+_TRACE_KINDS = {AxisKind.ACQUISITION_TIME, AxisKind.DISTANCE, AxisKind.DEPTH}
+
+
+def checked_axes(axes, count, kinds, *, sample=False):
+    axes = tuple(axes)
+    seen = set()
+    for axis in axes:
+        if not isinstance(axis, Axis) or axis.kind not in kinds:
+            raise ValueError("Axis kind is not valid for this dimension.")
+        if axis.kind in seen or axis.values.shape != (count,):
+            raise ValueError("Axes must have unique kinds and match the dimension length.")
+        seen.add(axis.kind)
+        if sample:
+            v = axis.values[np.isfinite(axis.values)]
+            # Comparisons, not subtraction: unsigned integers cannot wrap.
+            if v.size > 1 and not (np.all(v[1:] > v[:-1]) or np.all(v[1:] < v[:-1])):
+                raise ValueError("Known sample-axis coordinates must be strictly monotonic.")
+    return axes
+
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class PingDepth:
+    """Native sample centres linearly spanning the encoded per-ping range.
+    Unknown or invalid range endpoints are represented by paired NaNs.
+    Bottom depth is independent of acoustic sample range.
+    """
+    _start: FrozenArray
+    _end: FrozenArray
+    _counts: FrozenArray
+    _bottom: FrozenArray
+    def __init__(self,start,end,counts,bottom):
+        a,b,d=(np.asarray(x,dtype=np.float64) for x in (start,end,bottom))
+        c=np.asarray(counts)
+        if c.dtype.kind not in "iu" or c.ndim!=1 or not len(c) or np.any(c<1) or np.any(c>2**31-1):
+            raise ValueError("Invalid ping sample counts.")
+        if any(x.shape!=c.shape for x in (a,b,d)):
+            raise ValueError("Ping geometry lengths differ.")
+        known=np.isfinite(a)&np.isfinite(b)
+        if np.any(~known & ~(np.isnan(a)&np.isnan(b))) or np.any(known & ((a<0)|(b<=a)|(c<2))) or np.isinf(d).any() or np.any(d<0):
+            raise ValueError("Invalid ping depth range or bottom.")
+        for k,x in (("_start",a),("_end",b),("_counts",c.astype(np.int64)),("_bottom",d)):
+            object.__setattr__(self,k,FrozenArray(x,ndim=1,kinds="iuf"))
+    @property
+    def start(self): return self._start.values
+    @property
+    def end(self): return self._end.values
+    @property
+    def counts(self): return self._counts.values
+    @property
+    def bottom(self): return self._bottom.values
+    def take(self,positions):
+        return PingDepth(self.start[positions],self.end[positions],self.counts[positions],self.bottom[positions])
+    def sample_position(self,j,depth):
+        a,b=self.start[j],self.end[j]
+        if not np.isfinite(a) or not a<=depth<=b: return None
+        return float((depth-a)/(b-a)*(self.counts[j]-1))
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class Profile:
+    ping_depth: "PingDepth | None"
+    source: SourceIdentity
+    modality: Modality
+    amplitude_unit: str
+    sample_axes: tuple[Axis, ...]
+    trace_axes: tuple[Axis, ...]
+    coordinates: NativeCoordinates | None
+    _amplitudes: FrozenArray
+    _valid: FrozenArray
+    _records: FrozenArray
+    _positions: MappingProxyType
+
+    def __init__(self, *, source, modality, amplitudes, record_ids, amplitude_unit,
+                 sample_axes=(), trace_axes=(), coordinates=None, valid_mask=None, ping_depth=None):
+        if not isinstance(source, SourceIdentity):
+            raise TypeError("Profile requires SourceIdentity.")
+        modality = Modality(modality)
+        text(amplitude_unit, "Amplitude unit")
+        raw = FrozenArray(amplitudes, ndim=2, kinds="iuf")
+        ns, nt = raw.shape
+        if ns == 0 or nt == 0:
+            raise ValueError("Profile requires at least one sample and one trace.")
+        if np.ma.isMaskedArray(record_ids):
+            raise ValueError("Masked record IDs are not permitted.")
+        if not isinstance(record_ids, np.ndarray):
+            record_ids = [index(r) for r in record_ids]
+        ids = np.asarray(record_ids)
+        if ids.shape != (nt,) or ids.dtype.kind not in "iu":
+            raise ValueError("Provide one explicit integer record ID per trace.")
+        if np.any(ids < 0) or np.any(ids > np.iinfo(np.int64).max):
+            raise ValueError("Record IDs must be nonnegative int64 values.")
+        ids = ids.astype(np.int64, copy=False)
+        positions = {int(record): i for i, record in enumerate(ids)}
+        if len(positions) != nt:
+            raise ValueError("Original record IDs must be unique in a source stream.")
+        # Integer samples are finite by construction. Avoid allocating a full
+        # temporary Boolean array (and complement) when importing integer sonar.
+        integer_samples = raw.values.dtype.kind in "iu"
+        if valid_mask is None:
+            valid = np.ones(raw.shape, dtype=bool) if integer_samples else np.isfinite(raw.values)
+        else:
+            if np.ma.isMaskedArray(valid_mask):
+                raise TypeError("Validity must be a plain Boolean array.")
+            valid = np.asarray(valid_mask)
+            if valid.dtype.kind != "b" or valid.shape != raw.shape:
+                raise ValueError("Validity must be Boolean and match amplitudes.")
+            if not integer_samples and np.any(valid & ~np.isfinite(raw.values)):
+                raise ValueError("Nonfinite amplitudes cannot be marked valid.")
+        sample_axes = checked_axes(sample_axes, ns, _SAMPLE_KINDS, sample=True)
+        trace_axes = checked_axes(trace_axes, nt, _TRACE_KINDS)
+        if coordinates is not None and (not isinstance(coordinates, NativeCoordinates) or coordinates.x.shape != (nt,)):
+            raise ValueError("Native coordinates must match the trace count.")
+        if ping_depth is not None:
+            if not isinstance(ping_depth, PingDepth) or modality not in (Modality.TRADITIONAL, Modality.CLEARVU, Modality.SIDEVU) or len(ping_depth.counts)!=nt or np.any(ping_depth.counts>ns):
+                raise ValueError("Invalid per-ping depth geometry.")
+            for j,n in enumerate(ping_depth.counts):
+                if valid[int(n):,j].any(): raise ValueError("Padding must be invalid.")
+        for name, value in (("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", FrozenArray(valid, ndim=2, kinds="b")), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
+            object.__setattr__(self, name, value)
+
+    @property
+    def amplitudes(self):
+        return self._amplitudes.values
+
+    @property
+    def valid_mask(self):
+        return self._valid.values
+
+    @property
+    def record_ids(self):
+        return self._records.values
+
+    @property
+    def shape(self):
+        return self._amplitudes.shape
+
+    def key_at(self, position):
+        position = index(position, "Trace position")
+        if position >= self.shape[1]:
+            raise IndexError("Trace position outside profile.")
+        return TraceKey(self.source, int(self.record_ids[position]))
+
+    def position_of(self, key):
+        if not isinstance(key, TraceKey):
+            raise TypeError("Expected TraceKey.")
+        return self._positions.get(key.record) if key.source == self.source else None
+
+    def take_traces(self, positions):
+        """In-memory subset/reorder for identity validation, not a Cut/Merge command."""
+        positions = [index(p, "Trace position") for p in positions]
+        if not positions or len(set(positions)) != len(positions):
+            raise ValueError("Select at least one unique trace position.")
+        if max(positions) >= self.shape[1]:
+            raise IndexError("Trace position outside profile.")
+        return Profile(source=self.source, modality=self.modality,
+                       amplitudes=self.amplitudes[:, positions], record_ids=self.record_ids[positions],
+                       amplitude_unit=self.amplitude_unit, sample_axes=self.sample_axes,
+                       trace_axes=tuple(a.take(positions) for a in self.trace_axes),
+                       coordinates=None if self.coordinates is None else self.coordinates.take(positions),
+                       valid_mask=self.valid_mask[:, positions], ping_depth=None if self.ping_depth is None else self.ping_depth.take(positions))

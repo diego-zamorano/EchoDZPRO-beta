@@ -1,0 +1,280 @@
+"""Immutable, source-keyed horizon snapshots. No interpolation or GUI."""
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from types import MappingProxyType
+from numbers import Real
+import math
+import re
+import numpy as np
+from echodzpro.domain import Profile, Modality, AxisKind, TraceKey
+from echodzpro.domain.identity import index, text
+
+
+class PickingDisabled(ValueError):
+    pass
+
+
+class Role(StrEnum):
+    BATHYMETRY = "bathymetry"
+    HORIZON = "horizon"
+
+
+class Provenance(StrEnum):
+    MANUAL = "manual"
+    INTERPOLATED = "interpolated"
+    SMART = "smart"
+    AUTOMATIC = "automatic"
+    IMPORTED = "imported"
+
+
+def number(value, label):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise TypeError(f"{label} must be a real number.")
+    value = float(value)
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{label} must be finite and nonnegative.")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class Pick:
+    value: float
+    provenance: Provenance = Provenance.MANUAL
+    uncertainty: float | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "value", number(self.value, "Pick value"))
+        object.__setattr__(self, "provenance", Provenance(self.provenance))
+        if self.uncertainty is not None:
+            object.__setattr__(self, "uncertainty", number(self.uncertainty, "Uncertainty"))
+
+
+_PALETTE = ("#00B9D6", "#F09A24", "#D94E9A", "#44B865", "#9064DF", "#E24E4E", "#337DC9", "#C3AD24")
+_FACTORS = {"s": 1000., "ms": 1., "us": .001, "ns": .000001, "m": 1., "km": 1000., "ft": .3048}
+
+
+@dataclass(frozen=True, slots=True)
+class Horizon:
+    id: int
+    name: str
+    color: str
+    role: Role
+    visible: bool
+    locked: bool
+    picks: MappingProxyType
+    data_revision: int = 0
+
+    @property
+    def label(self):
+        return f"P{self.id}"
+
+    @property
+    def protected(self):
+        return self.role is Role.BATHYMETRY
+
+
+def _new_horizon(id, name, role):
+    return Horizon(id, text(name, "Horizon name"), _PALETTE[(id-1) % len(_PALETTE)],
+                   role, True, False, MappingProxyType({}))
+
+
+@dataclass(frozen=True, slots=True, init=False, eq=False)
+class PickingCatalog:
+    """Catalog bound to one original Profile; edits return a new snapshot.
+
+    Canonical coordinates: TWT ms for seismic; depth m for RSD. Uncertainty
+    uses the same units. None erases a point; absent points project as NaN.
+    """
+    profile: Profile
+    horizons: tuple[Horizon, ...]
+    active_id: int
+    next_id: int
+    revision: int
+    unit: str
+    _axis_kind: AxisKind
+    _axis_reference: str | None
+    _axis: tuple
+    _known: tuple
+    _indices: tuple
+
+    def __init__(self, profile):
+        if not isinstance(profile, Profile):
+            raise TypeError("Expected Profile.")
+        if profile.modality is Modality.SIDEVU:
+            raise PickingDisabled("Picking is disabled in SideVu.")
+        seismic = profile.modality is Modality.SEISMICS
+        kind = AxisKind.TWO_WAY_TIME if seismic else AxisKind.DEPTH
+        axes = [a for a in profile.sample_axes if a.kind is kind]
+        if not axes and profile.ping_depth is None:
+            raise ValueError(f"Picking requires an explicit {kind.value} axis.")
+        axis = axes[0] if axes else None
+        with np.errstate(over="ignore", invalid="ignore"):
+            vals = axis.values.astype(np.float64) * _FACTORS[axis.unit] if axis is not None else np.array([0.])
+        if np.isinf(vals).any():
+            raise ValueError("Picking axis conversion overflow.")
+        ix = np.flatnonzero(np.isfinite(vals))
+        known = vals[ix]
+        if not len(ix) or np.any(known < 0):
+            raise ValueError("Picking requires nonnegative known coordinates.")
+        if len(known) > 1 and known[0] > known[-1]:
+            ix, known = ix[::-1], known[::-1]
+        if np.any(known[1:] <= known[:-1]):
+            raise ValueError("Picking axis loses precision during conversion.")
+        role = Role.HORIZON if seismic else Role.BATHYMETRY
+        for name, value in dict(profile=profile, horizons=(_new_horizon(1, "Horizon 1" if seismic else "Bottom", role),),
+                                active_id=1, next_id=2, revision=0, unit="ms" if seismic else "m",
+                                _axis_kind=kind, _axis_reference=axis.reference if axis is not None else "per-ping acoustic range",
+                                _axis=tuple(vals), _known=tuple(known), _indices=tuple(map(int,ix))).items():
+            object.__setattr__(self, name, value)
+
+    def _copy(self, **changes):
+        new = object.__new__(type(self))
+        for name in self.__slots__:
+            object.__setattr__(new, name, changes.get(name, getattr(self, name)))
+        return new
+
+    def get(self, id):
+        id = index(id, "Horizon ID")
+        for h in self.horizons:
+            if h.id == id:
+                return h
+        raise KeyError(f"Unknown horizon P{id}.")
+
+    def _update(self, horizon):
+        return self._copy(horizons=tuple(horizon if h.id == horizon.id else h for h in self.horizons),
+                          revision=self.revision+1)
+
+    def add(self, name=None):
+        id = index(self.next_id, "Next horizon ID")
+        h = _new_horizon(id, f"Horizon {id}" if name is None else name, Role.HORIZON)
+        return self._copy(horizons=self.horizons+(h,), active_id=id,
+                          next_id=id+1, revision=self.revision+1)
+
+    def select(self, id):
+        h = self.get(id)
+        return self if self.active_id == h.id else self._copy(active_id=h.id)
+
+    def properties(self, id, **changes):
+        h = self.get(id)
+        if set(changes) - {"name", "color", "visible", "locked"}:
+            raise ValueError("Unsupported or protected horizon property.")
+        if "name" in changes:
+            text(changes["name"], "Horizon name")
+        if "color" in changes:
+            c = changes["color"]
+            if not isinstance(c, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", c):
+                raise ValueError("Color must be #RRGGBB.")
+        for k in ("visible", "locked"):
+            if k in changes and type(changes[k]) is not bool:
+                raise TypeError(f"{k} must be bool.")
+        updated = replace(h, **changes)
+        return self if updated == h else self._update(updated)
+
+    def delete(self, id):
+        h = self.get(id)
+        if h.protected or h.locked or len(self.horizons) == 1:
+            raise ValueError("Cannot delete protected, locked or last horizon.")
+        left = tuple(x for x in self.horizons if x.id != h.id)
+        active = left[0].id if self.active_id == h.id else self.active_id
+        return self._copy(horizons=left, active_id=active, revision=self.revision+1)
+
+    def _supports(self, position, value, mask):
+        if self.profile.ping_depth is not None:
+            x=self.profile.ping_depth.sample_position(position,value)
+            if x is None: return False
+            nearest=round(x)
+            if abs(x-nearest)<=1e-9: x=float(nearest)
+            a,b=int(np.floor(x)),int(np.ceil(x))
+            return bool(mask[a,position] and mask[b,position])
+        from bisect import bisect_left
+        i = bisect_left(self._known, value)
+        if i < len(self._known) and self._known[i] == value:
+            return bool(mask[self._indices[i], position])
+        if i == 0 or i == len(self._known):
+            return False
+        a, b = self._indices[i-1], self._indices[i]
+        return abs(a-b) == 1 and bool(mask[a,position] and mask[b,position])
+
+    def _edit(self, id, updates, *, bottom):
+        h = self.get(id)
+        if h.locked or h.protected != bottom:
+            raise ValueError("Locked horizon or wrong editing pathway.")
+        values = dict(h.picks)
+        seen = set()
+        mask = self.profile.valid_mask
+        # All checks precede publication; old snapshot remains unchanged.
+        for key, pick in updates:
+            if not isinstance(key, TraceKey):
+                raise TypeError("Edits require original TraceKey.")
+            if key in seen:
+                raise ValueError("Duplicate trace key in one edit.")
+            seen.add(key)
+            pos = self.profile.position_of(key)
+            if pos is None:
+                raise ValueError("Trace outside original source/channel catalog.")
+            if pick is None:
+                values.pop(key, None)
+            elif isinstance(pick, Pick):
+                if not self._supports(pos, pick.value, mask):
+                    raise ValueError("Pick outside valid sampled support.")
+                values[key] = pick
+            else:
+                raise TypeError("Expected Pick or None for a gap.")
+        if values == h.picks:
+            return self
+        return self._update(replace(h, picks=MappingProxyType(values), data_revision=h.data_revision+1))
+
+    def edit(self, id, updates):
+        return self._edit(id, updates, bottom=False)
+
+    def edit_bottom(self, updates):
+        """Dedicated RSD bottom pathway; respects lock and sample support."""
+        return self._edit(1, updates, bottom=True)
+
+    def clear(self, id):
+        h = self.get(id)
+        if h.protected or h.locked:
+            raise ValueError("Cannot clear protected or locked horizon.")
+        return self.edit(id, ((k, None) for k in h.picks))
+
+    def project(self, id, profile=None):
+        """Return values, provenance and uncertainty in a compatible view's order."""
+        h = self.get(id)
+        profile = self.profile if profile is None else profile
+        if not isinstance(profile, Profile):
+            raise TypeError("Expected Profile.")
+        if profile.modality != self.profile.modality or profile.source != self.profile.source:
+            raise ValueError("Incompatible source or modality.")
+        if self.profile.ping_depth is not None:
+            g=profile.ping_depth
+            original=self.profile.ping_depth
+            if g is None: raise ValueError("Missing per-ping geometry.")
+            positions=[self.profile.position_of(profile.key_at(i)) for i in range(profile.shape[1])]
+            if any(i is None for i in positions): raise ValueError("Unknown original trace.")
+            for k in ("start","end","counts","bottom"):
+                if not np.array_equal(getattr(g,k),getattr(original,k)[positions],equal_nan=True):
+                    raise ValueError("Incompatible per-ping geometry.")
+        else:
+            axes = [a for a in profile.sample_axes if a.kind is self._axis_kind]
+            if not axes or axes[0].reference != self._axis_reference:
+                raise ValueError("Incompatible picking axis.")
+            with np.errstate(over="ignore", invalid="ignore"):
+                vals = axes[0].values.astype(np.float64)*_FACTORS[axes[0].unit]
+            if not np.array_equal(vals, self._axis, equal_nan=True):
+                raise ValueError("Incompatible sample geometry.")
+        n = profile.shape[1]
+        values = np.full(n, np.nan)
+        uncertainty = np.full(n, np.nan)
+        provenance = [None]*n
+        for i, record in enumerate(profile.record_ids):
+            key = TraceKey(profile.source, int(record))
+            if self.profile.position_of(key) is None:
+                raise ValueError("View includes unknown original trace.")
+            p = h.picks.get(key)
+            if p is not None:
+                values[i] = p.value
+                provenance[i] = p.provenance
+                if p.uncertainty is not None:
+                    uncertainty[i] = p.uncertainty
+        # Independent output arrays cannot modify catalog.
+        return values, tuple(provenance), uncertainty

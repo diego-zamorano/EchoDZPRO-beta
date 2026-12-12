@@ -1,0 +1,70 @@
+# EchoDZPRO — Development Instructions
+
+## Objetivo
+
+Desarrollar EchoDZPRO, un programa científico de escritorio para visualización, procesamiento e interpretación de datos sonar Garmin RSD y perfiles sísmicos, migrando progresivamente las funcionalidades de SonarDZPRO v3.122 desde MATLAB a Python.
+
+## Tecnologías
+
+- Python 3.13.5 de 64 bits.
+- PySide6 y Qt Designer para la interfaz gráfica.
+- Archivos .ui editables visualmente.
+- PyQtGraph para visualización 2D.
+- NumPy y SciPy para procesamiento científico.
+- PyProj y bibliotecas GIS cuando corresponda.
+- Pytest y pytest-qt para validación.
+- VTK para visualización 3D exclusivamente en la fase final.
+- PyInstaller para generar un ejecutable Windows independiente.
+
+## Alcance
+
+- RSD: Traditional, ClearVu y SideVu.
+- Seismics: Bubbles TXT, DAT, CSV y SEG-Y.
+- Multiple Picking y Smart Picking.
+- Filtros y capas de procesamiento.
+- Mapas, georreferenciación y exportación.
+- GPR y Airborne Radar quedan excluidos temporalmente.
+- El visualizador 3D se implementará después de estabilizar el programa 2D.
+
+## Reglas de desarrollo
+
+1. Seguir la hoja de ruta de 60 versiones, desde v1.00 hasta v1.59.
+2. Entregar cada versión como un ZIP completo e independiente.
+3. Mantener el número de versión visible en la ventana principal y en el código.
+4. Utilizar inglés en toda la interfaz.
+5. Mantener una arquitectura modular, evitando archivos principales excesivamente grandes.
+6. Separar la interfaz gráfica de los algoritmos científicos.
+7. Conservar las funcionalidades de versiones anteriores.
+8. Ejecutar pruebas reales del código antes de entregar cada versión.
+9. Realizar pruebas de regresión acumulativas.
+10. Informar claramente qué pruebas se ejecutaron y cuáles quedaron pendientes.
+11. Corregir errores críticos antes de continuar con nuevas funcionalidades.
+12. No sobrescribir las amplitudes originales.
+13. No inventar datos faltantes ni asignar referencias espaciales desconocidas.
+14. Mantener las interpretaciones vinculadas a las trazas originales.
+15. Utilizar entornos virtuales y dependencias con versiones controladas.
+
+## Reglas de interfaz
+
+- Utilizar una interfaz común para RSD y Seismics.
+- Settings debe contener configuraciones, no herramientas de procesamiento.
+- Mantener el panel Picking compacto.
+- Permitir múltiples horizontes P1–Pn.
+- Smart Picking debe funcionar directamente sobre el perfil, sin ventanas emergentes.
+- Permitir navegación con flechas y zoom mediante scroll durante Smart Picking.
+- Ctrl+Z para deshacer y Ctrl+Shift+Z para rehacer.
+- Mantener deshabilitado el picking en SideVu.
+- SideVu debe tener orientación longitudinal vertical ascendente.
+- Traditional, ClearVu y Seismics deben tener orientación longitudinal horizontal hacia la derecha.
+- Mantener escalas temporales y métricas cuando corresponda.
+- Incorporar progreso y cancelación en procesos extensos.
+
+## Entregas
+
+Cada versión deberá incluir el código fuente, dependencias, recursos gráficos, lanzadores y pruebas necesarias.
+
+El objetivo final es disponer de una aplicación científica estable, eficiente y distribuible como ejecutable Windows sin necesidad de MATLAB Runtime.
+
+Ajuste v1.01.1: avance del núcleo independiente de Qt autorizado; pruebas gráficas pendientes no equivalen a aceptación.
+
+- Los canales RSD se descubren dinámicamente: no asumir modalidades presentes ni unicidad por modalidad o frecuencia. Mantener identificación por stream; mostrar frecuencia/lado solo si están confirmados y no sintetizar canales faltantes.

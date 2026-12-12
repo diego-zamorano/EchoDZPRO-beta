@@ -1,0 +1,91 @@
+"""Worker-backed active-channel export; explicit CRS and depth selection."""
+from PySide6.QtCore import QThread,Signal,Qt
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QProgressBar,QPushButton,QFileDialog,QInputDialog,QMessageBox
+from echodzpro.exports import export_profile_png,export_track,project_sidevu,export_plan
+from echodzpro.readers.io import CancellationToken,Cancelled
+from echodzpro.domain import Modality
+
+class ExportWorker(QThread):
+    progress=Signal(int)
+    def __init__(self,job,parent):
+        super().__init__(parent);self.job=job;self.token=CancellationToken();self.result=None;self.error=None
+    def run(self):
+        try:self.result=self.job(self.token,lambda d,t:self.progress.emit(int(100*d/max(1,t))))
+        except Exception as exc:self.error=exc
+
+class ExportDialog(QDialog):
+    def __init__(self,job,parent):
+        super().__init__(parent);self.setWindowTitle('Export RSD');self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        layout=QVBoxLayout(self);self.label=QLabel('Preparing export...');self.bar=QProgressBar();self.cancel=QPushButton('Cancel')
+        for w in (self.label,self.bar,self.cancel):layout.addWidget(w)
+        self.worker=ExportWorker(job,self);self.worker.progress.connect(self.bar.setValue);self.worker.finished.connect(self.accept);self.cancel.clicked.connect(self.reject)
+    def reject(self):
+        self.worker.token.cancel();self.cancel.setEnabled(False);self.label.setText('Cancelling...')
+    def execute(self):
+        self.worker.start();self.exec();self.worker.wait()
+        if self.worker.error is not None:raise self.worker.error
+        return self.worker.result
+
+def _crs(window,p):
+    if p.coordinates is None:raise ValueError('No coordinates.')
+    if p.coordinates.crs:return p.coordinates.crs
+    from echodzpro.rsd_crs import effective_rsd_crs
+    s=effective_rsd_crs(p,window.session.project)
+    if s:return s
+    s,ok=QInputDialog.getText(window,'Source CRS','No source CRS assigned. Enter a verified geographic CRS for this export only:')
+    if not ok or not s.strip():raise Cancelled('No source CRS supplied.')
+    return s.strip()
+
+def export_active(window):
+    e=window.session.active
+    if e is None or e.profile.modality==Modality.SEISMICS:return
+    if window.plot.pair is not None:
+        pair=window.plot.pair
+        candidates=[next(a for a in window.session.entries if a.profile is p) for p in pair.profiles]
+        labels=["Port (native channel)","Starboard (native channel)"]
+        side,ok=QInputDialog.getItem(window,"Export SideVu","Select native side to export:",labels,0,False)
+        if not ok:return
+        e=candidates[labels.index(side)]
+    p=e.profile
+    kinds=['Acoustic display PNG','GPS Shapefile bundle (ZIP)','GPS KMZ']
+    if p.modality==Modality.SIDEVU:kinds+=['SideVu plan PNG','SideVu plan GeoTIFF','SideVu plan KMZ']
+    kind,ok=QInputDialog.getItem(window,'Export RSD','Product:',kinds,0,False)
+    if not ok:return
+    try:
+        pal=window.plot._palette;levels=window.plot._levels;inverse=window.plot._palette_inverse
+        from echodzpro.rsd_crs import effective_rsd_crs, is_rsd
+        source=effective_rsd_crs(p,window.session.project)
+        origin=("project RSD "+window.session.project.rsd_crs_origin
+                if source and is_rsd(p) and p.coordinates.crs is None else None)
+        target=None;catalog=None;resolution=.25
+        if kind=='GPS KMZ' or kind.startswith('SideVu plan'):
+            source=_crs(window,p)
+        if kind.startswith('SideVu plan'):
+            if p.amplitude_unit.startswith('raw 3-byte') and QMessageBox.question(window,'Provisional amplitudes','SideVu uses the unvalidated legacy 16-bit interpretation of 3-byte payloads. Export provisional display counts?')!=QMessageBox.StandardButton.Yes:return
+            target,ok=QInputDialog.getText(window,'Plan projection','Projected metre CRS (e.g. local UTM EPSG code):')
+            if not ok or not target.strip():return
+            resolution,ok=QInputDialog.getDouble(window,'Pixel size','Ground pixel size (m):',.25,.01,100,2)
+            if not ok:return
+            candidates=[a for a in window.session.entries if a.catalog is not None and a.profile.modality in (Modality.TRADITIONAL,Modality.CLEARVU) and a.profile.source.sha256==p.source.sha256]
+            names=['Recorded RSD depth']+[f'P1: {window.session.compact_label(a)} [{a.profile.source.stream}]' for a in candidates]
+            mode,ok=QInputDialog.getItem(window,'Bottom correction','Depth source (flat bottom; P1 exact time matches only):',names,0,False)
+            if not ok:return
+            if mode!=names[0]:catalog=candidates[names.index(mode)-1].catalog
+        ext={'Acoustic display PNG':'.png','GPS Shapefile bundle (ZIP)':'.zip','GPS KMZ':'.kmz','SideVu plan PNG':'.png','SideVu plan GeoTIFF':'.tif','SideVu plan KMZ':'.kmz'}[kind]
+        suggested=e.path.with_name(e.path.stem+'_'+p.source.stream.replace(':','_')+('_plan' if kind.startswith('SideVu plan') else '_gps' if kind.startswith('GPS') else '')+ext)
+        path,ok=QFileDialog.getSaveFileName(window,'Export to new file',str(suggested),f'{ext[1:].upper()} (*{ext})')
+        if not path:return
+        from pathlib import Path
+        if not Path(path).suffix:path+=ext
+        if Path(path).suffix.lower()!=ext:raise ValueError('Output filename extension does not match product.')
+        def job(token,progress):
+            if kind=='Acoustic display PNG':return export_profile_png(p,path,palette_name=pal,display_levels=levels,inverse=inverse,token=token)
+            if kind.startswith('GPS'):return export_track(p,path,source_crs=source,source_crs_origin=origin,token=token)
+            plan=project_sidevu(p,target_crs=target.strip(),source_crs=source,source_crs_origin=origin,resolution=resolution,catalog=catalog,token=token,progress=progress)
+            return export_plan(plan,path,palette_name=pal,inverse=inverse,token=token)
+        dialog=ExportDialog(job,window)
+        try:result=dialog.execute()
+        finally:dialog.deleteLater()
+        window.statusBar().showMessage(f'Export saved: {result}')
+    except Cancelled:window.statusBar().showMessage('Export cancelled.')
+    except Exception as exc:QMessageBox.warning(window,'Export failed',str(exc))

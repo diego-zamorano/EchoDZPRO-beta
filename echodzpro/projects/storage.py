@@ -1,0 +1,294 @@
+"""Versioned JSON project manifests. No code execution or embedded amplitudes."""
+import hashlib
+import json
+import os
+import re
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+from types import MappingProxyType
+from echodzpro.domain import Profile, SourceIdentity, TraceKey, Modality
+from echodzpro.domain.identity import index, text
+from echodzpro.picking import PickingCatalog, Horizon, Pick, Role
+from echodzpro.readers import ByteSource, ReaderError, CancellationToken, Cancelled
+from .model import Entry, Project
+
+from echodzpro.processing import Stack
+
+SCHEMA = 2
+MAX_MANIFEST_BYTES = 64 * 1024**2
+
+
+class ProjectError(ValueError): pass
+
+
+def fields(obj, *names):
+    if not isinstance(obj, dict) or set(obj) != set(names):
+        raise ProjectError("Invalid manifest object fields.")
+    return obj
+
+
+def unique(pairs):
+    result = {}
+    for k, v in pairs:
+        if k in result:
+            raise ProjectError("Duplicate JSON key.")
+        result[k] = v
+    return result
+
+
+def encode(obj):
+    return json.dumps(obj, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def fingerprint(p):
+    """Detect geometry, identity, validity, or amplitude changes in a reloaded profile."""
+    h = hashlib.sha256()
+    def put(x):
+        b = encode(x)
+        h.update(len(b).to_bytes(8, "big"))
+        h.update(b)
+    def arr(a):
+        put([a.dtype.str, a.shape])
+        # All Profile arrays are C contiguous, immutable byte-backed.
+        h.update(memoryview(a).cast("B"))
+    put([p.source.sha256, p.source.stream, p.modality, p.amplitude_unit])
+    for a in (p.amplitudes, p.valid_mask, p.record_ids):
+        arr(a)
+    for axes in (p.sample_axes, p.trace_axes):
+        put(len(axes))
+        for a in axes:
+            put([a.kind, a.unit, a.reference])
+            arr(a.values)
+    c = p.coordinates
+    put(c is not None)
+    if c is not None:
+        put([c.x_unit, c.y_unit, c.crs, c.z_unit, c.vertical_reference])
+        arr(c.x); arr(c.y)
+        if c.z is not None:
+            arr(c.z)
+    if p.ping_depth is not None:
+        put("ping-depth-v1")
+        for a in (p.ping_depth.start,p.ping_depth.end,p.ping_depth.counts,p.ping_depth.bottom): arr(a)
+    return h.hexdigest()
+
+
+def dump_catalog(c):
+    if c is None:
+        return None
+    return dict(active=c.active_id, next_id=c.next_id, revision=c.revision, unit=c.unit,
+                horizons=[dict(id=h.id, name=h.name, color=h.color, role=h.role,
+                               visible=h.visible, locked=h.locked, data_revision=h.data_revision,
+                               picks=[[k.record, p.value, p.provenance, p.uncertainty]
+                                      for k,p in sorted(h.picks.items(),key=lambda x:x[0].record)])
+                          for h in c.horizons])
+
+
+def load_catalog(profile, obj):
+    if profile.modality is Modality.SIDEVU:
+        if obj is not None:
+            raise ProjectError("SideVu cannot contain picking.")
+        return None
+    fields(obj,"active","next_id","revision","unit","horizons")
+    base = PickingCatalog(profile)
+    if obj["unit"] != base.unit or not isinstance(obj["horizons"], list) or not obj["horizons"]:
+        raise ProjectError("Invalid catalog unit or empty horizons.")
+    horizons = []
+    last = 0
+    revision = index(obj["revision"], "Catalog revision")
+    for row in obj["horizons"]:
+        fields(row,"id","name","color","role","visible","locked","data_revision","picks")
+        id = index(row["id"], "Horizon ID")
+        role = Role(row["role"])
+        expected = Role.BATHYMETRY if id == 1 and profile.modality is not Modality.SEISMICS else Role.HORIZON
+        if id <= last or role is not expected:
+            raise ProjectError("Invalid horizon ID order or role.")
+        last = id
+        data_revision = index(row["data_revision"], "Data revision")
+        if data_revision > revision or (row["picks"] and not data_revision):
+            raise ProjectError("Invalid horizon data revision.")
+        if not isinstance(row["picks"], list):
+            raise ProjectError("Invalid pick list.")
+        # Reuse the actual editing validation (sample support, keys, duplicate
+        # records, role). Restore the saved lock only after loading picks.
+        h = Horizon(id, "Temporary", "#000000", role, True, False, MappingProxyType({}))
+        temp = base._copy(horizons=(h,), active_id=id)
+        temp = temp.properties(id, name=row["name"], color=row["color"],
+                               visible=row["visible"], locked=False)
+        edits = []
+        for pick in row["picks"]:
+            if not isinstance(pick, list) or len(pick) != 4:
+                raise ProjectError("Invalid pick record.")
+            record, value, prov, uncertainty = pick
+            edits.append((TraceKey(profile.source, record), Pick(value, prov, uncertainty)))
+        temp = temp.edit_bottom(edits) if role is Role.BATHYMETRY else temp.edit(id, edits)
+        temp = temp.properties(id, locked=row["locked"])
+        horizons.append(replace(temp.get(id), data_revision=data_revision))
+    active, next_id = index(obj["active"]), index(obj["next_id"])
+    ids = {h.id for h in horizons}
+    if active not in ids or next_id <= last or (profile.modality is not Modality.SEISMICS and 1 not in ids):
+        raise ProjectError("Invalid catalog identifiers.")
+    return base._copy(horizons=tuple(horizons), active_id=active, next_id=next_id, revision=revision)
+
+
+def verify_source(path, digest, checked, token=None):
+    p = Path(path).resolve(strict=True)
+    if p not in checked:
+        checked[p] = ByteSource(p).sha256(token=token)
+    if checked[p] != digest:
+        raise ProjectError("Source SHA-256 mismatch: " + str(p))
+    return p
+
+
+def save_project(project, path, *, token=None):
+    """Write manifest atomically in the target directory; preserve previous file on failure."""
+    if not isinstance(project, Project):
+        raise TypeError("Expected Project.")
+    token = token or CancellationToken()
+    token.check()
+    path = Path(path).absolute()
+    if path.suffix.lower() != ".echo":
+        raise ProjectError("Project file must use .echo extension.")
+    if path.is_symlink():
+        raise ProjectError("Project destination must not be a symbolic link.")
+    from echodzpro.readers.seismic_extended import STREAMS, metadata as extended_metadata, reflex_info
+    checked = {}
+    rows = []
+    for e in project.entries:
+        token.check()
+        p = verify_source(e.path, e.profile.source.sha256, checked, token)
+        if path.resolve() == p or (path.exists() and path.samefile(p)):
+            raise ProjectError("Project cannot overwrite an original recording.")
+        try:
+            locator = os.path.relpath(p, path.parent)
+            locator = Path(locator).as_posix()
+            relative = True
+        except ValueError:  # Different Windows drives.
+            locator, relative = str(p), False
+        rows.append(dict(id=e.id, path=locator, relative=relative, sha256=e.profile.source.sha256,
+                         stream=e.profile.source.stream, modality=e.profile.modality,
+                         fingerprint=fingerprint(e.profile), catalog=dump_catalog(e.catalog), processing=e.processing.dump()))
+        if e.id in project._cuts:
+            rows[-1]["cut"]=project._cuts[e.id]
+        if e.profile.source.stream=="bubbles:dat":
+            from echodzpro.readers.bubbles_dat import metadata
+            rows[-1]["dat_metadata"]=project._cut_metadata[e.id] if e.id in project._cuts else metadata(e.profile)
+        elif e.profile.source.stream in STREAMS:
+            if e.profile.source.stream.startswith("reflex:") and not e.profile.sample_axes[0].reference.endswith(reflex_info(p)["header_sha"]):
+                raise ProjectError("ReflexW companion header changed since import.")
+            rows[-1]["dat_metadata"]=project._cut_metadata[e.id] if e.id in project._cuts else extended_metadata(e.profile)
+    token.check()
+    manifest=dict(format="EchoDZPRO", schema=SCHEMA, active=project.active_id, profiles=rows)
+    if project.has_rsd:
+        manifest.update(schema=3, rsd_crs=project.rsd_crs, rsd_crs_origin=project.rsd_crs_origin)
+    if project._annotations:
+        manifest["annotations"]=[{"id":id,"paired":paired,"marks":[m.dump() for m in marks]} for (id,paired),marks in project._annotations.items()]
+    if any("dat_metadata" in row for row in rows) or "annotations" in manifest:manifest["schema"]=4
+    if project._cuts:manifest["schema"]=5
+    payload = encode(manifest)
+    if len(payload) > MAX_MANIFEST_BYTES:
+        raise ProjectError("Project manifest exceeds byte limit.")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=".echo-", suffix=".tmp", delete=False) as f:
+            tmp = Path(f.name)
+            f.write(payload); f.flush(); os.fsync(f.fileno())
+        token.check()
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    return path
+
+
+def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=64*1024**2, token=None,reserve_cut=None):
+    """Reopen using a trusted application-supplied loader(path, source, modality).
+    Relocations maps SHA-256 to explicit replacement paths. No dynamic imports.
+    The full project is returned only after all profiles have been verified.
+    """
+    from echodzpro.readers.seismic_extended import STREAMS
+    token = token or CancellationToken()
+    token.check()
+    path = Path(path).resolve(strict=True)
+    with path.open("rb") as f:
+        payload = f.read(MAX_MANIFEST_BYTES+1)
+    if len(payload) > MAX_MANIFEST_BYTES:
+        raise ProjectError("Project manifest exceeds byte limit.")
+    try:
+        obj = json.loads(payload, object_pairs_hook=unique,
+                         parse_constant=lambda x: (_ for _ in ()).throw(ProjectError("Nonfinite JSON value.")))
+        fields(obj,"format","schema","active","profiles", *(("annotations",) if isinstance(obj,dict) and obj.get("schema") in (4,5) and "annotations" in obj else ()), *(("rsd_crs","rsd_crs_origin") if isinstance(obj,dict) and (obj.get("schema")==3 or (obj.get("schema") in (4,5) and "rsd_crs" in obj)) else ()))
+        if obj["format"] != "EchoDZPRO" or type(obj["schema"]) is not int or obj["schema"] not in (1, SCHEMA, 3, 4, 5):
+            raise ProjectError("Unsupported project schema.")
+        if not isinstance(obj["profiles"], list) or not obj["profiles"]:
+            raise ProjectError("Empty project.")
+        # Validate IDs before reading sources.
+        ids = set()
+        for row in obj["profiles"]:
+            names=("id","path","relative","sha256","stream","modality","fingerprint","catalog")
+            fields(row, *names, *(("processing",) if obj["schema"]>=2 else ()), *(("dat_metadata",) if obj["schema"] in (4,5) and row.get("stream") in ("bubbles:dat",*STREAMS) else ()), *(("cut",) if obj["schema"]==5 and "cut" in row else ()))
+            id = text(row["id"], "Profile ID")
+            if id in ids:
+                raise ProjectError("Duplicate profile ID.")
+            ids.add(id)
+        if obj["active"] not in ids:
+            raise ProjectError("Unknown active profile.")
+        entries, checked = [], {}
+        for row in obj["profiles"]:
+            sid = SourceIdentity(row["sha256"], row["stream"])
+            modality = Modality(row["modality"])
+            if type(row["relative"]) is not bool:
+                raise ProjectError("Invalid source path type.")
+            if not isinstance(row["path"], str) or not row["path"] or "\x00" in row["path"]:
+                raise ProjectError("Invalid source path.")
+            locator = Path(row["path"])
+            if row["relative"] and locator.anchor:
+                raise ProjectError("Invalid relative source path.")
+            if not re.fullmatch(r"[0-9a-f]{64}", row["fingerprint"]):
+                raise ProjectError("Invalid profile fingerprint.")
+            replacement = (relocations or {}).get(sid.sha256)
+            if replacement is None and not row["relative"] and not locator.is_absolute():
+                raise ProjectError("Source path requires explicit relocation.")
+            source = Path(replacement) if replacement is not None else (path.parent / locator if row["relative"] else locator)
+            token.check()
+            source = verify_source(source, sid.sha256, checked, token)
+            profile = loader(source, sid, modality, row["dat_metadata"]) if "dat_metadata" in row else loader(source, sid, modality)
+            token.check()
+            if not isinstance(profile, Profile) or profile.source != sid or profile.modality != modality:
+                raise ProjectError("Loader returned incompatible profile.")
+            if "cut" in row:
+                from .cut import replay
+                profile=replay(profile,row["cut"],reserve=reserve_cut)
+            if fingerprint(profile) != row["fingerprint"]:
+                raise ProjectError("Reloaded profile differs from saved original.")
+            catalog = load_catalog(profile, row["catalog"])
+            entries.append(Entry(row["id"], source, profile, catalog, Stack.load(row["processing"]) if obj["schema"]>=2 else Stack()))
+        # Recheck after decoding to catch source changes during load.
+        checked = {}
+        for e in entries:
+            verify_source(e.path, e.profile.source.sha256, checked, token)
+        token.check()
+        settings = dict(rsd_crs=obj["rsd_crs"],rsd_crs_origin=obj["rsd_crs_origin"]) if "rsd_crs" in obj else {}
+        project=Project(entries, obj["active"], max_commands=max_commands, max_bytes=max_bytes, **settings)
+        for row in obj["profiles"]:
+            if "cut" in row:
+                project._cuts[row["id"]]=row["cut"]
+                project._cut_metadata[row["id"]]=row.get("dat_metadata")
+        if "rsd_crs" in obj and not project.has_rsd:
+            raise ProjectError("RSD settings require an RSD stream.")
+        if "annotations" in obj:
+            from echodzpro.annotations import Mark
+            seen=set()
+            for row in obj["annotations"]:
+                fields(row,"id","paired","marks")
+                key=(row["id"],row["paired"])
+                if key in seen:raise ProjectError("Duplicate annotation view.")
+                seen.add(key)
+                project.set_marks(*key,[Mark.load(m) for m in row["marks"]])
+        return project
+    except Cancelled:
+        raise
+    except (ValueError, TypeError, KeyError, OSError, RecursionError, OverflowError, ReaderError) as exc:
+        if isinstance(exc, ProjectError):
+            raise
+        raise ProjectError("Cannot open project: " + str(exc)) from exc

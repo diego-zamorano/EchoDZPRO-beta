@@ -1,0 +1,362 @@
+"""Thin Qt adapter for the tested viewport model."""
+import pyqtgraph as pg
+from PySide6.QtCore import Qt, QTimer, QRectF, Signal
+from .sidevu import RAW3, display_counts
+from .viewer import geometry, render_frame, levels, navigate, native_value
+import numpy as np
+from echodzpro.domain import Modality
+from .seismic_display import SeismicDisplay, seismic_levels, cumulative_distance, bottom_values, cursor_text, time_factor
+
+class MappedAxis(pg.AxisItem):
+    """Tick labels only; view coordinates stay in the original geometry."""
+    def __init__(self,orientation):
+        self.mapper=None
+        super().__init__(orientation=orientation)
+    def tickStrings(self,values,scale,spacing):
+        if self.mapper is None:return super().tickStrings(values,scale,spacing)
+        mapped=np.asarray(self.mapper(np.asarray(values,dtype=float)))
+        return [f"{v:.6g}" if np.isfinite(v) else "" for v in mapped]
+    def mapping(self,mapper):
+        self.mapper=mapper
+        self.enableAutoSIPrefix(mapper is None)
+        self.picture=None
+        self.update()
+
+class ProfilePlot(pg.PlotWidget):
+    trace_hovered=Signal(object)
+    def __init__(self, parent=None):
+        super().__init__(parent=parent,background="k",axisItems={k:MappedAxis(k) for k in ("bottom","right")})
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        for axis in ("left","bottom"):
+            self.getAxis(axis).setPen(pg.mkPen("#bfc5cc"))
+            self.getAxis(axis).setTextPen(pg.mkPen("#e3e7eb"))
+        self.image=pg.ImageItem(axisOrder="row-major")
+        self.addItem(self.image)
+        self.bottom_curve=pg.PlotDataItem(pen=pg.mkPen("#00cbd4",width=1.5),connect="finite")
+        self.addItem(self.bottom_curve)
+        self._show_bottom=False
+        self.getViewBox().setMouseMode(pg.ViewBox.PanMode)
+        self.getViewBox().disableAutoRange()
+        self.profile=None
+        self.pair=None
+        self.processing=None
+        self.display_geometry=None
+        self._levels=(0.,1.)
+        self._busy=False
+        self.frame=None
+        self._timer=QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(35)
+        self._timer.timeout.connect(self._render)
+        self.getViewBox().sigRangeChanged.connect(self._schedule)
+        self._base_notice=""
+        self.notice=None
+        self.value_notice=None
+        self._base_levels=(0.,1.)
+        self._palette="Amber"
+        self._palette_inverse=False
+        self.set_palette("Amber")
+        self._brightness=0.
+        self._contrast=1.
+        self.seismic_display=SeismicDisplay()
+        self._display_states={}
+        self._reference_bottom=None
+        self._distance=None
+        self._distance_note=""
+        self._catalog=None
+        self._axis_signature=None
+        self._level_sample=None
+        self._auto_contrast_sample=None
+        self.getAxis("right").setPen(pg.mkPen("#bfc5cc"))
+        self.getAxis("right").setTextPen(pg.mkPen("#e3e7eb"))
+        self.getPlotItem().hideAxis("right")
+        self.scene().sigMouseMoved.connect(self._cursor)
+        self.measure_notice=None
+        from .qt_measure import MeasurementTool
+        self.measurement=MeasurementTool(self)
+        from .qt_picking import PickingTool
+        self.picking_tool=PickingTool(self)
+        self.annotation_tool=None
+
+    def show_recorded_bottom(self,checked):
+        self._show_bottom=bool(checked)
+        p,g=self.profile,self.display_geometry
+        self.bottom_curve.clear()
+        if checked and self.pair is not None:
+            a,b=self.pair.bottoms(); y=np.arange(len(a),dtype=float)
+            self.bottom_curve.setData(np.r_[a,np.nan,b],np.r_[y,np.nan,y],connect="finite")
+        elif checked and p is not None and p.ping_depth is not None and g.side and g.x.label=="Slant range (m)":
+            d=p.ping_depth
+            x=np.where((d.bottom>=d.start)&(d.bottom<=d.end),d.bottom,np.nan)
+            y=g.y.origin+g.y.step*np.arange(g.y.count)
+            self.bottom_curve.setData(-x if g.port else x,y,connect="finite")
+        elif checked and p is not None and p.ping_depth is not None and g.y.label=="Acoustic range (m)":
+            d=p.ping_depth
+            y=np.where((d.bottom>=d.start)&(d.bottom<=d.end),d.bottom,np.nan)
+            x=g.x.origin+g.x.step*np.arange(g.x.count)
+            self.bottom_curve.setData(x,y,connect="finite")
+
+    def _cursor(self,point):
+        vb=self.getViewBox()
+        if not vb.sceneBoundingRect().contains(point):
+            self.trace_hovered.emit(None)
+            if self.value_notice is not None:self.value_notice.setText("");self.value_notice.setToolTip("")
+            return
+        p=vb.mapSceneToView(point)
+        from .map_model import trace_at_cursor
+        self.trace_hovered.emit(trace_at_cursor(self.display_geometry,p.x(),p.y(),self.pair,self.profile))
+        if self.value_notice is None:return
+        native=self.pair.point(p.x(),p.y()) if self.pair is not None else None
+        profile=native[0] if native is not None else self.profile
+        v=(native[1:] if native is not None else None) if self.pair is not None else native_value(profile,self.display_geometry,p.x(),p.y())
+        if v is None:
+            self.value_notice.setText("");self.value_notice.setToolTip(""); return
+        j,i,raw,bottom=v
+        extra="" if bottom is None else f" | Recorded bottom: {bottom:.2f} m"
+        if self.pair is not None:extra+=(" | Port" if profile is self.pair.port else " | Starboard")
+        if profile.modality is Modality.SEISMICS:
+            msg=cursor_text(profile,self.display_geometry,j,i,raw,self.seismic_display,self._reference_bottom,self._distance)
+            self.value_notice.setText(msg)
+            self.value_notice.setToolTip(msg)
+        elif profile.amplitude_unit==RAW3:
+            # Legacy sample index does not correspond to a 3-byte group index.
+            value=display_counts(profile,np.asarray(i),j).item()
+            self.value_notice.setText(f"Ping {j+1} | Legacy word {i+1}: {value} (provisional)"+extra)
+        else: self.value_notice.setText(f"Ping {j+1} | Native sample {i+1} | Raw: {raw}"+extra)
+
+    def leaveEvent(self,event):
+        self.trace_hovered.emit(None)
+        if getattr(self,"value_notice",None) is not None:self.value_notice.setText("");self.value_notice.setToolTip("")
+        super().leaveEvent(event)
+
+    def set_palette(self,name,inverse=None):
+        from .palettes import palette
+        inverse=self._palette_inverse if inverse is None else bool(inverse)
+        self.image.setLookupTable(palette(name,inverse))
+        self._palette=name
+        self._palette_inverse=inverse
+
+    def set_display_adjustment(self,brightness=0.,contrast=1.):
+        from .palettes import adjusted_levels
+        self._levels=adjusted_levels(self._base_levels,0. if self.profile is not None and self.profile.modality is Modality.SEISMICS and self.seismic_display.symmetric else brightness,contrast)
+        self._brightness,self._contrast=brightness,contrast
+        if self.profile is not None: self._render()
+
+    def _schedule(self,*args):
+        if not self._busy and self.profile is not None:
+            self._timer.start()
+
+    def _render(self):
+        if self.profile is None or self._busy:
+            return
+        ranges=self.getViewBox().viewRange()
+        self.frame=self.pair.frame(ranges,processing=self.processing) if self.pair is not None else render_frame(self.profile,self.display_geometry,ranges,processing=self.processing)
+        if self.frame is None:
+            self.image.clear()
+        else:
+            self._paint(self.frame)
+        self._update_axes()
+        if self.notice is not None:
+            suffix=" | Reduced-resolution viewport preview" if self.frame and self.frame.reduced else ""
+            self.notice.setText(self._base_notice+suffix)
+
+    def _paint(self,frame):
+        data=-frame.data if self.profile.modality is Modality.SEISMICS and self.seismic_display.reverse_polarity else frame.data
+        self.image.setImage(data,autoLevels=False,levels=self._levels)
+        self.image.setRect(QRectF(*frame.rect))
+
+    def set_seismic_display(self,config):
+        self.measurement.clear()
+        self.seismic_display=config
+        if self.profile is not None and self.profile.modality is Modality.SEISMICS:
+            self._reference_bottom=bottom_values(self._catalog,config)
+            self._recalculate_levels()
+            self._render()
+
+    def set_catalog(self,catalog):
+        if catalog is self._catalog:return
+        self._catalog=catalog
+        if self.seismic_display.bottom_id is not None:self.measurement.clear()
+        self._reference_bottom=bottom_values(catalog,self.seismic_display)
+        self._update_axes()
+
+    def _recalculate_levels(self):
+        from .palettes import adjusted_levels
+        if self._level_sample is None:return
+        seis=self.profile.modality is Modality.SEISMICS
+        self._base_levels=seismic_levels(self._level_sample,self.seismic_display) if seis else levels(self._level_sample)
+        self._levels=adjusted_levels(self._base_levels,0. if seis and self.seismic_display.symmetric else self._brightness,self._contrast)
+
+    def _update_axes(self):
+        p,g=self.profile,self.display_geometry
+        right,bottom=self.getAxis("right"),self.getAxis("bottom")
+        factor=time_factor(g)
+        if p is None or p.modality is not Modality.SEISMICS or factor is None:
+            if self._axis_signature is not None:
+                self.getPlotItem().hideAxis("right")
+                right.mapping(None);bottom.mapping(None)
+                self._axis_signature=None
+            return
+        cfg=self.seismic_display
+        # Right-axis reference follows the middle visible trace. Local cursor
+        # depth instead uses its own trace. Missing picks are never filled.
+        j=int(np.clip(round((np.mean(self.getViewBox().viewRange()[0])-g.x.origin)/g.x.step),0,p.shape[1]-1))
+        b=None if self._reference_bottom is None else self._reference_bottom[j]
+        signature=(p.source,cfg,j if cfg.bottom_id is not None else None,float(b) if b is not None and np.isfinite(b) else None)
+        if signature==self._axis_signature:return
+        self._axis_signature=signature
+        right.mapping(lambda v:cfg.depth(v*factor,b))
+        right.setLabel("Depth est. (m)" if cfg.bottom_id is None else f"Depth est. (m) — trace {j+1}")
+        self.getPlotItem().showAxis("right")
+        if cfg.distance_labels and self._distance is not None:
+            bottom.mapping(lambda v:np.interp((v-g.x.origin)/g.x.step,np.arange(len(self._distance)),self._distance,left=np.nan,right=np.nan))
+            bottom.setLabel("Distance (m) — trace-spaced")
+        else:
+            bottom.mapping(lambda v:(v-g.x.origin)/g.x.step+1)
+            bottom.setLabel("Trace number")
+        bottom.setToolTip(self._distance_note)
+
+    def clear_display_memory(self):
+        self._display_states.clear()
+
+    def set_profile(self,p,label="",viewport=None,processing=None,pair=None):
+        self._timer.stop()
+        self.trace_hovered.emit(None)
+        self.measurement.clear()
+        self.picking_tool.clear()
+        if self.annotation_tool:self.annotation_tool.clear()
+        if self.profile is not None:
+            self._display_states[(self.profile.source,self.pair is not None)]=(self._palette,self._palette_inverse,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample)
+        self._busy=True
+        try:
+            self.profile=p
+            if self._axis_signature is not None:
+                self.getPlotItem().hideAxis("right")
+                self.getAxis("right").mapping(None)
+                self.getAxis("bottom").mapping(None)
+                self._axis_signature=None
+            self._catalog=None
+            self._reference_bottom=None
+            self._distance=None
+            self._level_sample=None
+            self._auto_contrast_sample=None
+            self._distance_note=""
+            if p is not None:
+                default="Grayscale" if p.modality is Modality.SEISMICS else "Amber"
+                name,inv,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample=self._display_states.get((p.source,pair is not None),(default,False,0.,1.,SeismicDisplay(),None))
+                self.set_palette(name,inv)
+                if p.modality is Modality.SEISMICS:
+                    self._distance,self._distance_note=cumulative_distance(p)
+            self.pair=pair
+            self.processing=processing
+            self.frame=None
+            self.display_geometry=None if p is None else (pair.geometry if pair is not None else geometry(p))
+            self.show_recorded_bottom(self._show_bottom)
+            if self.value_notice is not None:self.value_notice.setText("");self.value_notice.setToolTip("")
+            if p is None:
+                self.image.clear()
+                self.setLabel("bottom","")
+                self.setLabel("left","")
+                self._update_axes()
+                self._base_notice="No decoded profile. Inspection does not import channels."
+                if self.notice is not None:self.notice.setToolTip("")
+                return
+            g=self.display_geometry
+            self.getViewBox().invertY(not g.side)
+            self.getViewBox().invertX(False)
+            self.setLabel("bottom",g.x.label)
+            self.setLabel("left",g.y.label)
+            self._base_notice=label + (" | Legacy 16-bit view (3-byte layout unvalidated)" if p.amplitude_unit==RAW3 else "") + (" | Sample index (no valid range)" if p.ping_depth is not None and g.y.label=="Sample index" else "")
+            if self.notice is not None:
+                self.notice.setToolTip(label+" | Amplitude: "+p.amplitude_unit+
+                                       " | "+" ".join(g.notes))
+            if pair is not None:
+                self._base_notice+=" | Unmatched pings retained; blank opposite side"
+                if any(q.amplitude_unit==RAW3 for q in pair.profiles) and p.amplitude_unit!=RAW3:
+                    self._base_notice+=" | Legacy 16-bit view (3-byte layout unvalidated)"
+            original=pair.frame() if pair is not None else render_frame(p,g)
+            self._level_sample=original.data if self._auto_contrast_sample is None else self._auto_contrast_sample
+            self._recalculate_levels()
+            initial=pair.frame(processing=processing) if pair is not None else (original if not self.processing or not self.processing.layers else render_frame(p,g,processing=self.processing))
+            self._paint(initial)
+            (xl,xh),(yl,yh)=g.bounds
+            vb=self.getViewBox()
+            vb.setLimits(xMin=xl,xMax=xh,yMin=yl,yMax=yh,
+                         minXRange=g.x.step,minYRange=g.y.step,
+                         maxXRange=xh-xl,maxYRange=yh-yl)
+            self._set_range(g.bounds if viewport is None else navigate(g,viewport))
+        finally:
+            self._busy=False
+            if p is None and self.notice is not None:
+                self.notice.setText(self._base_notice)
+        if p is not None:
+            self._render()
+
+    def auto_contrast(self):
+        if self.frame is not None:
+            flat=self.frame.data.ravel()
+            self._auto_contrast_sample=flat[::max(1,int(np.ceil(flat.size/65536)))].copy()
+            self._level_sample=self._auto_contrast_sample
+            self._brightness,self._contrast=0.,1.
+            self._recalculate_levels()
+            self._render()
+
+    def set_processing(self,processing):
+        self.processing=processing
+        if self.profile is not None:
+            self._render()
+
+    def _set_range(self,ranges):
+        self.getViewBox().setRange(xRange=ranges[0],yRange=ranges[1],
+                                   padding=0,disableAutoRange=True)
+
+    def reset_view(self):
+        if self.display_geometry is not None:
+            self._set_range(self.display_geometry.bounds)
+            self._render()
+
+    def move(self,pan=(0.,0.),zoom=(1.,1.)):
+        if self.display_geometry is not None:
+            self._set_range(navigate(self.display_geometry,self.getViewBox().viewRange(),pan=pan,zoom=zoom))
+
+    def keyPressEvent(self,event):
+        key=event.key()
+        if key in (Qt.Key.Key_Return,Qt.Key.Key_Enter) and self.picking_tool.accept():
+            event.accept(); return
+        if key==Qt.Key.Key_Escape:
+            if self.annotation_tool and self.annotation_tool.mode is not None:
+                self.annotation_tool.clear();self.annotation_tool.refresh();event.accept();return
+            if self.picking_tool.mode is not None:
+                self.picking_tool.clear(); self.picking_tool.say("Picking cancelled.")
+                event.accept(); return
+            self.measurement.clear()
+            self.measurement.say("Measurement cleared.")
+            event.accept(); return
+        if self.display_geometry is not None and event.modifiers()==Qt.KeyboardModifier.NoModifier:
+            sy=1 if self.display_geometry.side else -1
+            moves={Qt.Key.Key_Left:(-.15,0),Qt.Key.Key_Right:(.15,0),
+                   Qt.Key.Key_Up:(0,.15*sy),Qt.Key.Key_Down:(0,-.15*sy)}
+            if key in moves:
+                self.move(pan=moves[key])
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self,event):
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if self.annotation_tool and self.annotation_tool.press(event):event.accept();return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        if self.annotation_tool and self.annotation_tool.move(event):event.accept();return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        if self.annotation_tool and self.annotation_tool.release(event):event.accept();return
+        super().mouseReleaseEvent(event)
+
+    def stop(self):
+        self._timer.stop()
+        self.trace_hovered.emit(None)
+        self.measurement.clear()
+        self.picking_tool.clear()

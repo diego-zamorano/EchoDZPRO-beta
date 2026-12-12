@@ -1,0 +1,106 @@
+import numpy as np
+import pytest
+from echodzpro.domain import Profile, Axis, SourceIdentity
+from echodzpro.ui.viewer import geometry, render_frame, navigate, levels
+
+def profile(mod="Seismics",shape=(8,12),sample=None,trace=(),mask=None):
+    if sample is None:
+        kind={"Seismics":"two_way_time","Traditional":"depth","ClearVu":"depth","SideVu":"slant_range"}[mod]
+        sample=[Axis(kind,2+np.arange(shape[0])*.25,"ms" if mod=="Seismics" else "m")]
+    return Profile(source=SourceIdentity("a"*64,"test"),modality=mod,
+        amplitudes=np.arange(np.prod(shape),dtype=np.float32).reshape(shape),
+        record_ids=np.arange(shape[1])+100,amplitude_unit="counts",sample_axes=sample,
+        trace_axes=trace,valid_mask=mask)
+
+@pytest.mark.parametrize("mod,label,side",[
+    ("Seismics","TWT (ms)",False),("Traditional","Depth (m)",False),
+    ("ClearVu","Depth (m)",False),("SideVu","Slant range (m)",True)])
+def test_orientation(mod,label,side):
+    p=profile(mod);g=geometry(p);f=render_frame(p,g)
+    assert g.side==side
+    assert (g.x if side else g.y).label==label
+    assert (g.y if side else g.x).label=="Trace position (0-based)"
+    np.testing.assert_array_equal(f.data,p.amplitudes.T if side else p.amplitudes)
+    assert not f.reduced
+    assert f.rect==((1.875,-.5,2.,12.) if side else (-.5,1.875,12.,2.))
+
+@pytest.mark.parametrize("kind,unit,label",[("distance","m","Distance (m)"),("acquisition_time","s","Acquisition time (s)")])
+def test_trace_axes(kind,unit,label):
+    p=profile(trace=[Axis(kind,100+np.arange(12)*3,unit)])
+    g=geometry(p)
+    assert g.x.label==label and g.x.bounds==(98.5,134.5)
+
+@pytest.mark.parametrize("v",[np.arange(8)**2,np.arange(8)[::-1],np.r_[np.arange(7),np.nan]])
+def test_fallback(v):
+    g=geometry(profile(sample=[Axis("two_way_time",v,"ms")]))
+    assert g.y.label=="Sample index" and "fallback" in g.y.note
+
+def test_reordered_trace_axis():
+    p=profile(trace=[Axis("distance",np.arange(12),"m")]).take_traces([2,0,1])
+    g=geometry(p)
+    assert g.x.label=="Trace position (0-based)" and g.x.note
+
+def test_missing_axis():
+    assert geometry(profile(sample=[])).y.label=="Sample index"
+
+def test_singleton():
+    p=profile(shape=(1,1));g=geometry(p)
+    assert render_frame(p,g).data.shape==(1,1)
+    assert navigate(g,g.bounds,zoom=(2,2))==g.bounds
+
+@pytest.mark.parametrize("mod",["Seismics","SideVu"])
+def test_exact_crop(mod):
+    p=profile(mod);g=geometry(p)
+    sx=(2.375,3.375);tx=(2.5,7.5)
+    f=render_frame(p,g,(sx,tx) if g.side else (tx,sx))
+    np.testing.assert_array_equal(f.sample_indices,[2,3,4,5])
+    np.testing.assert_array_equal(f.trace_indices,[3,4,5,6,7])
+    d=p.amplitudes[2:6,3:8]
+    np.testing.assert_array_equal(f.data,d.T if g.side else d)
+
+def test_nodata_no_mutation():
+    m=np.ones((8,12),bool);m[2,3]=False
+    p=profile(mask=m);before=p.amplitudes.tobytes()
+    f=render_frame(p,geometry(p))
+    assert np.isnan(f.data[2,3])
+    f.data[:]=0
+    assert p.amplitudes.tobytes()==before and not p.valid_mask[2,3]
+
+@pytest.mark.parametrize("mod",["Seismics","SideVu"])
+def test_bounded_preview(mod):
+    p=profile(mod,shape=(103,119));g=geometry(p)
+    f=render_frame(p,g,max_samples=9,max_traces=11)
+    assert f.reduced and f.data.shape==((11,9) if g.side else (9,11))
+    assert np.all(np.diff(f.sample_indices)>0) and np.all(np.diff(f.trace_indices)>0)
+    np.testing.assert_array_equal(f.data,p.amplitudes[np.ix_(f.sample_indices,f.trace_indices)].T if g.side else p.amplitudes[np.ix_(f.sample_indices,f.trace_indices)])
+    assert f.data.nbytes<=9*11*8
+
+def test_outside():
+    p=profile();g=geometry(p)
+    assert render_frame(p,g,((100,110),g.y.bounds)) is None
+
+@pytest.mark.parametrize("cap",[0,-1,4097,True,1.5])
+def test_bad_cap(cap):
+    p=profile()
+    with pytest.raises(ValueError): render_frame(p,geometry(p),max_samples=cap)
+
+def test_zoom_independent():
+    g=geometry(profile());r=navigate(g,g.bounds,zoom=(2,1))
+    assert r[0]==(2.5,8.5) and r[1]==g.y.bounds
+    assert navigate(g,r,zoom=(.5,1))==g.bounds
+    assert navigate(g,g.bounds,zoom=(1,2))[0]==g.x.bounds
+
+def test_pan_clamped():
+    g=geometry(profile());r=navigate(g,g.bounds,zoom=(2,2))
+    assert navigate(g,r,pan=(100,100))[0][1]==g.x.bounds[1]
+    assert navigate(g,r,pan=(-100,-100))[1][0]==g.y.bounds[0]
+    assert navigate(g,r,zoom=(1e8,1e8))[0][1]-navigate(g,r,zoom=(1e8,1e8))[0][0]==1
+
+@pytest.mark.parametrize("zoom",[(0,1),(-1,1),(np.nan,1)])
+def test_bad_navigation(zoom):
+    g=geometry(profile())
+    with pytest.raises(ValueError): navigate(g,g.bounds,zoom=zoom)
+
+@pytest.mark.parametrize("d,expected",[(np.array([np.nan]),(0.,1.)),(np.array([0.,0.]),(-.5,.5)),(np.array([-5.,2.,np.nan]),(-5.,2.))])
+def test_levels(d,expected):
+    assert levels(d)==expected

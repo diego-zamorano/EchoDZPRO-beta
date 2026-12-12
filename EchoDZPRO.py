@@ -1,0 +1,85 @@
+"""EchoDZPRO launcher. Inventory commands remain independent of Qt."""
+import argparse
+import sys
+import struct
+from echodzpro import __version__
+from echodzpro.inventory import validate_inventory
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=f"EchoDZPRO {__version__}")
+    parser.add_argument("--version", action="version", version=f"EchoDZPRO {__version__}")
+    parser.add_argument("--check", action="store_true", help="Validate inventory and traceability.")
+    parser.add_argument("--reference", help="Optional original SonarDZPRO_v3_122.zip to verify.")
+    parser.add_argument("--smoke-gui", action="store_true", help="Open, render and close the main Qt window automatically.")
+    parser.add_argument("--probe-gui", action="store_true", help="Use the original environment probe for regression.")
+    parser.add_argument("--preflight", nargs="+", metavar="FILE", help="Inspect recording candidates without decoding or Qt.")
+    parser.add_argument("--index-rsd", metavar="FILE", help="Validate and index an RSD file; print channel summary as JSON.")
+    parser.add_argument("--decode-rsd", metavar="FILE", help="Decode RSD metadata and summarize channels as JSON.")
+    parser.add_argument("--decode-txt", metavar="FILE", help="Decode Bubbles TXT and summarize as JSON.")
+    args = parser.parse_args(argv)
+    if sys.version_info[:3] != (3, 13, 5) or struct.calcsize("P") != 8:
+        parser.exit(2, "Python 3.13.5 x64 is required.\n")
+    if args.decode_txt:
+        if any((args.decode_rsd,args.index_rsd,args.preflight,args.check,args.reference,args.smoke_gui,args.probe_gui)):
+            parser.error("--decode-txt cannot be combined with other commands")
+        import json
+        from echodzpro.readers import read_bubbles_txt, ReaderError
+        try:
+            result=read_bubbles_txt(args.decode_txt).summary()
+        except (ReaderError,OSError) as exc:
+            parser.exit(1,f"Bubbles TXT decode failed: {exc}\\n")
+        print(json.dumps(result,indent=2,allow_nan=False))
+        return 0
+    if args.decode_rsd:
+        if args.index_rsd or args.preflight or args.check or args.reference or args.smoke_gui or args.probe_gui:
+            parser.error("--decode-rsd cannot be combined with other commands")
+        import json
+        from echodzpro.readers import RSDRecording, ReaderError
+        try:
+            result = RSDRecording(args.decode_rsd).summary()
+        except (ReaderError, OSError) as exc:
+            parser.exit(1, f"RSD decode failed: {exc}\\n")
+        print(json.dumps(result, indent=2, allow_nan=False))
+        return 0
+    if args.index_rsd:
+        if args.preflight or args.check or args.reference or args.smoke_gui or args.probe_gui:
+            parser.error("--index-rsd cannot be combined with other commands")
+        import json
+        from echodzpro.readers import index_rsd, ReaderError
+        try:
+            result = index_rsd(args.index_rsd)
+        except (ReaderError, OSError) as exc:
+            parser.exit(1, f"RSD index failed: {exc}\\n")
+        print(json.dumps(result.summary(), indent=2))
+        return 0
+    if args.preflight:
+        if args.check or args.reference or args.smoke_gui or args.probe_gui:
+            parser.error("--preflight cannot be combined with inventory or GUI commands")
+        import json
+        from dataclasses import asdict
+        from echodzpro.readers import preflight_many
+        results = preflight_many(args.preflight)
+        print(json.dumps([asdict(r) for r in results], indent=2, ensure_ascii=True))
+        return int(any(r.error is not None for r in results))
+    if args.check or args.reference:
+        if args.smoke_gui or args.probe_gui:
+            parser.error("--smoke-gui cannot be combined with inventory commands")
+        try:
+            stats = validate_inventory(args.reference)
+        except (ValueError, OSError) as exc:
+            parser.exit(1, f"Inventory check failed: {exc}\n")
+        print("Inventory OK:", stats)
+        return 0
+    try:
+        if args.probe_gui:
+            from echodzpro.ui.probe import run
+        else:
+            from echodzpro.ui.main import run
+    except ImportError as exc:
+        parser.exit(2, f"GUI dependencies unavailable: {exc}. Run Start_EchoDZPRO.bat first.\n")
+    return run(smoke=args.smoke_gui)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

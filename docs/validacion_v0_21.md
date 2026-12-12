@@ -1,0 +1,5 @@
+# Validation v0.21
+
+Python 3.13.5 Linux. Full core regression (Qt modules excluded):
+`python -m pytest -q --ignore=tests/test_qt_probe.py --ignore=tests/test_qt_main.py`
+528 passed, 0 failed, 0 skipped, 37.46 s. Actual RSD reference for this run was 12MAR24-1254-02.RSD, actual Bubbles TXT Dickson and the reference MATLAB ZIP. 12 new tests cover synthetic DAT IEEE float32, explicit frequency, GPS CSV, rollover, damaged records, missing GPS, cancellation/budget, schema-4 roundtrip, annotations, picking file and waypoint KMZ. First targeted run: 74 passed, 1 skipped, 1 failed because the expected inventory IDs still excluded newly implemented S02; corrected expectation and repeated full regression. DAT real acquisition not provided. Qt unavailable in this runtime; graphical tests included but not executed. MATLAB source inspected; MATLAB not executed. Existing roadmap retains historical 1.xx milestone labels; new public versions 0.xx map to the same milestone suffix. The brush uses per-view native display coordinates; future Cut/Merge remapping, SideVu corrected target waypoints, MATLAB MAT picking compatibility and scientific DAT parity are not claimed.

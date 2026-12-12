@@ -1,0 +1,16 @@
+{
+  "project": "EchoDZPRO",
+  "version": "1.00",
+  "reference": "SonarDZPRO_v3_122.zip",
+  "reference_sha256": "1fcd18b08c7294c5b326c0c199dcfa63a6224cd4660ede5d90a844a0abb39891",
+  "matlab_files": 948,
+  "test_named_files": 111,
+  "requirements": 101,
+  "filter_types": 31,
+  "scope": [
+    "RSD",
+    "Seismics"
+  ],
+  "target_python": "3.13.5 x64 Windows",
+  "validation_python": "3.13.5"
+}
