@@ -104,7 +104,7 @@ class MeasurementTool:
         px=g.x.origin+j*g.x.step
         py=g.y.origin+i*g.y.step
         cfg=self.plot.seismic_display
-        args=dict(bottom=self.plot._reference_bottom,distance=self.plot._distance)
+        args=dict(bottom=self.plot._reference_bottom,distance=self.plot._distance,vertical_fallback=True)
         if not self.points and self.mode=="ab":
             seismic_measure(p,cfg,a,**args)
             self.points=[(a,px,py)]

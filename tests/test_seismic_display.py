@@ -75,3 +75,11 @@ def test_shared_measurement():
     assert seismic_measure(p,cfg,(0,0),(1,8),distance=d).value_m==pytest.approx(np.hypot(d[1],.75))
     with pytest.raises(ValueError):seismic_measure(p,cfg,(0,0),(1,8))
     with pytest.raises(ValueError):seismic_measure(p,SeismicDisplay(bottom_id=1),(0,8))
+
+def test_vertical_only_and_two_layer_units():
+    from echodzpro.ui.seismic_display import seismic_measure
+    p=entry().profile
+    result=seismic_measure(p,SeismicDisplay(bottom_id=1),(0,0),(1,8),
+                           bottom=np.full(p.shape[1],.5),vertical_fallback=True)
+    assert result.value_m==pytest.approx(.825)
+    assert result.horizontal_m is None and "1.000 ms" in result.method

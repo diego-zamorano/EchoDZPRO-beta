@@ -254,6 +254,7 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
 def import_extended(path,**kwargs):
     path=canonical(path);p=read_extended(path,**kwargs)
     entry=Entry.create(f"seismic-{p.source.sha256}:{p.source.stream}",path,p)
+    archive=None
     if p.source.stream=="segy:section" and kwargs.get("dat_metadata") is None:
         from echodzpro.projects.merge import read_archive
         from echodzpro.projects.storage import fingerprint,load_catalog
@@ -262,4 +263,5 @@ def import_extended(path,**kwargs):
         if archive is not None:
             if fingerprint(p)!=archive["fingerprint"]:raise InvalidRecording("Merge archive geometry differs from recording.")
             entry=replace(entry,catalog=load_catalog(p,archive["catalog"]))
-    return TraditionalImport(Project([entry]),(),())
+    from echodzpro.projects.merge import restore_annotations
+    return TraditionalImport(restore_annotations(Project([entry]),entry,archive),(),())

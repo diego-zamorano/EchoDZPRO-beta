@@ -213,7 +213,7 @@ class MergeDialog(QDialog):
         first=self.plan.entries[parts[0][0]].path
         name,_=QFileDialog.getSaveFileName(self,"Save merged recording",str(first.with_name(first.stem+"_merged"+(".txt" if all_txt else ".sgy"))),"Bubbles TXT (*.txt);;SEG-Y (*.sgy *.segy)" if all_txt else "SEG-Y (*.sgy *.segy)")
         if not name:return
-        options=dict(start=start,stop=stop,confirm_spatial=True,confirm_units=True,budget=max(0,DEFAULT_BUDGET-retained(self.project)))
+        options=dict(annotations={e.id:self.project.marks(e.id) for e in self.plan.entries},start=start,stop=stop,confirm_spatial=True,confirm_units=True,budget=max(0,DEFAULT_BUDGET-retained(self.project)))
         dlg=MergeProgress(self.plan,name,options,self)
         try:
             self.destination=dlg.execute()

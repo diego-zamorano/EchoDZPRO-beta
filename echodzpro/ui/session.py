@@ -98,6 +98,10 @@ class Session:
         if old_digests & {e.profile.source.sha256 for e in check.entries}:
             raise ValueError("Duplicate recording content.")
         self.project.append_entries(check.entries)
+        for e in check.entries:
+            for paired in (False,True):
+                marks=project.marks(e.id,paired)
+                if marks:self.project.set_marks(e.id,paired,marks)
         self._metadata.update(check._metadata)
 
     @property

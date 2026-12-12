@@ -1,3 +1,7 @@
+# EchoDZPRO v0.38 - Anotaciones y diagnostico de multiplos
+
+Prediccion y candidatos de multiplos en TWT. Medidas verticales y AB. Borrado reversible por vista, persistencia de anotaciones en Merge y estimacion opcional de puntos de fondo SideVu.
+
 # EchoDZPRO v0.37 - Migracion sismica y diagnosticos
 
 Kirchhoff, suma de difracciones y variante experimental con parametros SI, capas reversibles y comparacion local de velocidades. Diagnosticos experimentales disponibles en Python. Geometria y velocidades requieren confirmacion.

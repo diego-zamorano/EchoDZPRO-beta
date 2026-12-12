@@ -106,3 +106,30 @@ def test_real_txt_merge(tmp_path):
     assert out.read_bytes().splitlines()==(head+b"".join(lines)).splitlines()
     q=import_recording(out).project.entries[0].profile
     np.testing.assert_array_equal(q.amplitudes,np.concatenate([e1.profile.amplitudes,e2.profile.amplitudes],axis=1))
+
+@pytest.mark.parametrize("ext",[".txt",".sgy"])
+def test_merged_annotations(tmp_path,pair,ext):
+    from echodzpro.annotations import Mark
+    from echodzpro.ui.viewer import geometry
+    from echodzpro.readers.rsd_project import import_many
+    from echodzpro.ui.session import Session
+    a,b=pair
+    def marker(entry,j):
+        x=geometry(entry.profile).x
+        return Mark("poi","#ee2222",((x.origin+x.step*j,.25),),entry.id)
+    annotations={a.id:(marker(a,0),marker(a,3)),b.id:(marker(b,0),marker(b,3))}
+    path=tmp_path/("marks"+ext)
+    write_merge(make_plan([b,a]),path,start=2,stop=6,annotations=annotations)
+    q=import_many([path],mixed=True).project
+    e=q.entries[0]
+    marks=q.marks(e.id)
+    assert [m.label for m in marks]==[a.id,b.id]
+    axis=geometry(e.profile).x
+    np.testing.assert_allclose([(m.points[0][0]-axis.origin)/axis.step for m in marks],[1,2])
+    session=Session()
+    session.attach(import_bubbles_txt(a.path).project)
+    session.append(q)
+    assert session.project.marks(e.id)==marks
+    project=tmp_path/"annotated.echo"
+    save_project(q,project)
+    assert reopen_rsd(project,mixed=True).project.marks(e.id)==marks

@@ -184,4 +184,5 @@ def import_bubbles_txt(path,**kwargs):
         if fingerprint(p)!=archive["fingerprint"]:raise InvalidRecording("Merge archive geometry differs from recording.")
         entry=replace(entry,catalog=load_catalog(p,archive["catalog"]))
     unavailable=() if not result.rejected_record_ids else (f"{len(result.rejected_record_ids)} irregular traces excluded; original IDs retained: "+", ".join(map(str,result.rejected_record_ids[:40]))+(" ..." if len(result.rejected_record_ids)>40 else ""),)
-    return TraditionalImport(Project([entry]),(),unavailable)
+    from echodzpro.projects.merge import restore_annotations
+    return TraditionalImport(restore_annotations(Project([entry]),entry,archive),(),unavailable)

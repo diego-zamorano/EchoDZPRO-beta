@@ -304,6 +304,11 @@ class MainWindow(QMainWindow):
         self._action("sidevu_overview","SideVu paired overview...",self.open_sidevu_overview,view)
         self._action("recorded_bottom","Show recorded bottom (not P1)",self.plot.show_recorded_bottom,view,checkable=True)
         self._action("contrast","Brightness / contrast...",self.adjust_display,view)
+        from .qt_multiples import MultipleOverlay
+        self.multiples = MultipleOverlay(self)
+        self.multiples.action = self._action("multiples","Water-bottom multiples (diagnostic)...",
+                                             self.multiples.toggle,view,checkable=True)
+        self._action("clear_annotations","Clear all annotations in this view...",self.clear_annotations,edit)
         self._action("seismic_display","Seismic display settings...",self.configure_seismic_display,view)
         self._action("auto_contrast","Auto contrast (visible interval)",self.plot.auto_contrast,view)
         self._action("display_reset","Reset brightness / contrast",lambda:self.plot.set_display_adjustment(),view)
@@ -998,6 +1003,8 @@ class MainWindow(QMainWindow):
         self.actions["merge"].setEnabled(p is not None and str(p.modality)=="Seismics" and not self.session.demo and sum(str(e.profile.modality)=="Seismics" for e in self.session.entries)>=2)
         from .seismic_display import time_factor
         seismic=bool(p is not None and str(p.modality)=="Seismics" and time_factor(g) is not None)
+        self.actions["multiples"].setEnabled(seismic and active.catalog is not None)
+        self.actions["clear_annotations"].setEnabled(p is not None)
         self.actions["measure_ab"].setEnabled(metric or seismic)
         self.actions["measure_depth"].setEnabled((metric and not side) or seismic)
         self.actions["measure_shadow"].setEnabled(metric and side and p.ping_depth is not None)
@@ -1111,6 +1118,8 @@ class MainWindow(QMainWindow):
         elif p is None:
             self.notice.setText("No decoded profile. Inspection does not import channels.")
         self.processing_panel.widget.setToolTip("Processing applies to "+self.session.compact_label(active) if active else "")
+        if self.multiples.catalog is not (active.catalog if active else None):
+            self.multiples.clear()
         self.plot.set_catalog(active.catalog if active else None)
         self.plot.picking_tool.refresh(active.catalog if active else None)
         self.plot.annotation_tool.refresh()
@@ -1118,6 +1127,19 @@ class MainWindow(QMainWindow):
         self._sync_slider()
         self._align_map()
         self.statusBar().showMessage("Ready" if active else "No decoded profile")
+
+    def clear_annotations(self):
+        tool=self.plot.annotation_tool
+        key=tool.key()
+        marks=tool.marks()
+        if not marks:return
+        if QMessageBox.question(self,"Clear annotations?",
+                f"Remove {len(marks)} drawings and markers from this view? "
+                "Picks and exported files will be kept.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel)!=QMessageBox.StandardButton.Yes:return
+        tool.clear()
+        self.commit_marks(key,marks,(),"Clear annotations")
 
     def commit_marks(self,key,before,after,label):
         if key is None or before==after:return

@@ -6,6 +6,17 @@ from echodzpro.annotations import Mark,erase_marks
 from .map_model import trace_at_cursor
 import numpy as np
 
+def native_ground(plot,p,j,point):
+    from .viewer import native_value
+    if plot.pair is None:
+        hit=native_value(p,plot.display_geometry,*point)
+    else:
+        row=plot.pair.point(*point)
+        hit=row[1:] if row is not None and row[0] is p else None
+    if hit is None or hit[0]!=j:raise ValueError("Select a valid native SideVu bottom sample.")
+    return hit[1]
+
+
 class AnnotationTool:
     def __init__(self,plot,owner):
         self.plot=plot;self.owner=owner;self.mode=None;self.color="#ff3030"
@@ -63,10 +74,26 @@ class AnnotationTool:
                     if self.mode=="waypoint":
                         from echodzpro.waypoints import write_waypoint
                         from echodzpro.rsd_crs import effective_rsd_crs
-                        path,_=QFileDialog.getSaveFileName(self.owner,"Save surface GPS waypoint","","KMZ (*.kmz)")
+                        crs=effective_rsd_crs(p,self.owner.session.project)
+                        if (not crs and p.source.stream=="bubbles:txt" and c.x_unit==c.y_unit=="deg"
+                                and self.owner.track_plot.map_settings.value("txt/"+p.source.sha256,False,type=bool)):
+                            crs="EPSG:4326"
+                        sample=None
+                        title="Save surface GPS waypoint"
+                        if str(p.modality)=="SideVu":
+                            choices=["Surface GPS","Estimated bottom (flat bed, local GPS course)"]
+                            choice,accepted=QInputDialog.getItem(self.owner,"SideVu waypoint","Location",choices,0,False)
+                            if not accepted:self.clear();return True
+                            if choice==choices[1]:
+                                from echodzpro.waypoints import bottom_position
+                                sample=native_ground(self.plot,p,j,xy)
+                                bottom_position(p,j,sample,crs)
+                                mark=Mark("ground",self.color,(xy,),label[:128])
+                                title="Save estimated bottom waypoint"
+                        path,_=QFileDialog.getSaveFileName(self.owner,title,"","KMZ (*.kmz)")
                         if not path:self.before=None;return True
                         if not path.lower().endswith(".kmz"):path+=".kmz"
-                        write_waypoint(path,label,p,j,effective_rsd_crs(p,self.owner.session.project))
+                        write_waypoint(path,label,p,j,crs,ground_sample=sample)
                     self.owner.commit_marks(self.key(),self.before,self.before+(mark,),"Add "+("POI" if self.mode=="poi" else "waypoint"))
                 except (ValueError,OSError,RuntimeError) as e:self.owner.statusBar().showMessage(str(e))
             self.before=None;self.pending=None;self.points=[]

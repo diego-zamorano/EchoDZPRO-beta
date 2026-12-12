@@ -193,7 +193,30 @@ def merged_catalog(plan,parts,profile):
         c=c.properties(id,locked=locked)
     return c
 
-def write_merge(plan,path,*,start=0,stop=None,confirm_spatial=False,confirm_units=False,token=None,progress=None,budget=1024**3):
+def restore_annotations(project,entry,archive):
+    from echodzpro.annotations import Mark
+    if archive is not None:
+        items=archive.get("annotations",[])
+        if not isinstance(items,list):raise ValueError("Invalid merged annotations.")
+        project.set_marks(entry.id,False,tuple(Mark.load(item) for item in items))
+    return project
+
+
+def merged_annotations(plan,parts,profile,annotations):
+    from .cut import remap_marks
+    from echodzpro.annotations import validate_marks
+    result=[]
+    destination=0
+    for k,start,stop in parts:
+        entry=plan.entries[k]
+        marks=annotations.get(entry.id,())
+        if marks:
+            result.extend(remap_marks(marks,entry.profile,profile,start,stop,destination=destination))
+        destination+=stop-start
+    return [m.dump() for m in validate_marks(result)]
+
+
+def write_merge(plan,path,*,annotations=None,start=0,stop=None,confirm_spatial=False,confirm_units=False,token=None,progress=None,budget=1024**3):
     """Write staged new file and SHA-bound archive. Never replace existing files."""
     token=token or CancellationToken();path=Path(path).absolute();side=archive_path(path)
     parts=intervals(plan,start,stop);count=sum(b-a for _,a,b in parts)
@@ -297,7 +320,7 @@ def write_merge(plan,path,*,start=0,stop=None,confirm_spatial=False,confirm_unit
                 off+=1
             if sources[k].sha256(token=token)!=e.profile.source.sha256:raise ValueError("Source changed while merging.")
         catalog=merged_catalog(plan,parts,q)
-        payload=encode({"format":"EchoDZPRO Merge","schema":1,"sha256":q.source.sha256,"fingerprint":fingerprint(q),"metadata":meta,"catalog":dump_catalog(catalog),"sources":provenance,"note":plan.note})
+        payload=encode({"format":"EchoDZPRO Merge","schema":1,"sha256":q.source.sha256,"fingerprint":fingerprint(q),"metadata":meta,"catalog":dump_catalog(catalog),"annotations":merged_annotations(plan,parts,q,annotations or {}),"sources":provenance,"note":plan.note})
         if len(payload)>MAX_MANIFEST_BYTES:raise ValueError("Merge archive exceeds size limit.")
         fd,name=tempfile.mkstemp(dir=path.parent,suffix=".tmp");side_stage=Path(name)
         with os.fdopen(fd,"wb") as f:f.write(payload);f.flush();os.fsync(f.fileno())

@@ -1037,3 +1037,33 @@ def test_migration_panel(window,monkeypatch):
     assert not np.array_equal(original,window.plot.frame.data)
     window.actions["undo"].trigger()
     np.testing.assert_equal(window.plot.frame.data,original)
+
+def test_multiple_overlay_and_clear_annotations(window,monkeypatch):
+    from echodzpro.picking import Pick
+    from echodzpro.annotations import Mark
+    from PySide6.QtWidgets import QInputDialog,QMessageBox
+    window.open_demo()
+    assert not window.actions["multiples"].isEnabled()
+    window.profiles.setCurrentRow(4)
+    p=window.session.active.profile
+    history=window.session.project.history()
+    history.apply("Bottom",lambda c:c.edit(1,[(p.key_at(j),Pick(1.5)) for j in range(10)]))
+    window.refresh()
+    monkeypatch.setattr(QInputDialog,"getItem",lambda *a:(a[3][0],True))
+    monkeypatch.setattr(QInputDialog,"getDouble",lambda *a:(.5,True))
+    window.actions["multiples"].trigger()
+    assert len(window.multiples.items)==2 and not window._dirty
+    assert len(window.multiples.items[0].getData()[0])>0
+    tool=window.plot.annotation_tool
+    marks=(Mark("poi","#112233",((2.,4.),),"A"),)
+    window.commit_marks(tool.key(),(),marks,"POI")
+    monkeypatch.setattr(QMessageBox,"question",lambda *_:QMessageBox.StandardButton.Cancel)
+    window.actions["clear_annotations"].trigger()
+    assert tool.marks()==marks
+    monkeypatch.setattr(QMessageBox,"question",lambda *_:QMessageBox.StandardButton.Yes)
+    window.actions["clear_annotations"].trigger()
+    assert not tool.marks() and len(history.current.get(1).picks)==10
+    window.actions["undo"].trigger()
+    assert tool.marks()==marks
+    window.profiles.setCurrentRow(0)
+    assert not window.multiples.items and not window.actions["multiples"].isChecked()

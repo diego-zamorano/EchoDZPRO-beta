@@ -11,7 +11,7 @@ class Mark:
     points:tuple
     label:str=""
     def __post_init__(self):
-        if self.kind not in ("brush","poi","waypoint") or not re.fullmatch(r"#[0-9a-fA-F]{6}",self.color):raise ValueError("Invalid annotation.")
+        if self.kind not in ("brush","poi","waypoint","ground") or not re.fullmatch(r"#[0-9a-fA-F]{6}",self.color):raise ValueError("Invalid annotation.")
         if not isinstance(self.label,str) or len(self.label)>128:raise ValueError("Invalid annotation label.")
         if not isinstance(self.points,tuple) or not 1<=len(self.points)<=4096 or (self.kind!="brush" and len(self.points)!=1):raise ValueError("Invalid annotation points.")
         if any(not isinstance(p,tuple) or len(p)!=2 or any(type(v) not in (float,int) or not math.isfinite(v) for v in p) for p in self.points):raise ValueError("Nonfinite annotation point.")

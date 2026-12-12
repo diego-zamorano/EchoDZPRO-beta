@@ -75,7 +75,7 @@ def cursor_text(p,g,j,i,raw,config,bottom=None,distance=None):
     if clock is not None and np.isfinite(clock.values[j]):out.append(f"Acq. time {clock.values[j]:g} {clock.unit}")
     return " | ".join(out)
 
-def seismic_measure(profile,config,first,second=None,*,bottom=None,distance=None):
+def seismic_measure(profile,config,first,second=None,*,bottom=None,distance=None,vertical_fallback=False):
     """Depth or AB in a trace-local velocity model, unfolded along track."""
     from echodzpro.measurements import Measurement
     axis=next((a for a in profile.sample_axes if a.kind==AxisKind.TWO_WAY_TIME),None)
@@ -91,8 +91,13 @@ def seismic_measure(profile,config,first,second=None,*,bottom=None,distance=None
     method="Estimated depth below acquisition time origin; velocity model, not elevation"
     if second is None:return Measurement("Estimated depth",a,None,a,method)
     b=depth(second)
+    delta=abs(float(axis.values[first[1]])-float(axis.values[second[1]]))*TIME_MS[axis.unit]
+    method=("One-layer" if config.bottom_id is None else "Two-layer")+f" | TWT difference {delta:.3f} ms"
     if first[0]==second[0]:dx=0.
     elif distance is not None:dx=abs(float(distance[second[0]]-distance[first[0]]))
+    elif vertical_fallback:
+        return Measurement("Estimated vertical",abs(a-b),None,abs(a-b),
+                           method+" | No horizontal distance reference, AB unavailable")
     else:raise ValueError("AB across traces requires a valid distance reference.")
     dz=abs(a-b)
-    return Measurement("Estimated AB",float(np.hypot(dx,dz)),dx,dz,method+"; unfolded along-track distance")
+    return Measurement("Estimated AB",float(np.hypot(dx,dz)),dx,dz,method+f" | Along profile {dx:.2f} m | Vertical {dz:.2f} m")

@@ -15,6 +15,7 @@ def retained(project):
 def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, existing=None, mixed=False, dat_options=None):
     token=token or CancellationToken()
     from .seismic_extended import canonical
+    annotations=[]
     requested=tuple(Path(p).resolve() for p in paths)
     if len(set(requested))!=len(requested):raise ValueError("Select distinct recording paths.")
     paths=tuple(dict.fromkeys(canonical(p) for p in requested)) if mixed else requested
@@ -39,11 +40,17 @@ def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_B
         if digest in digests: raise ValueError(f"Duplicate recording content: {path.name}")
         digests.add(digest)
         entries.extend(replace(e,id=f"{'rsd' if e.profile.source.stream.startswith('rsd:') else 'seismic'}-{digest}:{e.profile.source.stream}") for e in result.project.entries)
+        for src,dst in zip(result.project.entries,entries[-len(result.project.entries):]):
+            for paired in (False,True):
+                marks=result.project.marks(src.id,paired)
+                if marks:annotations.append((dst.id,paired,marks))
         used+=retained(result.project)
         frequencies.extend(result.frequencies)
         unavailable.extend(f"{path.name}: {m}" for m in result.unavailable)
     token.check()
-    return TraditionalImport(Project(entries),tuple(frequencies),tuple(unavailable))
+    project=Project(entries)
+    for item in annotations:project.set_marks(*item)
+    return TraditionalImport(project,tuple(frequencies),tuple(unavailable))
 
 def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, mixed=False):
     token=token or CancellationToken()

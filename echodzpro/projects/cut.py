@@ -79,14 +79,16 @@ def cut_catalog(catalog,profile):
         horizons.append(replace(h,picks=MappingProxyType(picks)))
     return base._copy(horizons=tuple(horizons),active_id=catalog.active_id,next_id=catalog.next_id,revision=catalog.revision)
 
-def remap_marks(marks,old,new,start,stop):
+def remap_marks(marks,old,new,start,stop,*,destination=0):
     """Clip brush segments at trace interval edges; rebase native display x.
     Coordinates are display coordinates, not fabricated geographic positions.
     """
-    a,b=geometry(old).x,geometry(new).x
+    g,h=geometry(old),geometry(new)
+    a,b=g.x,h.x
     lo,hi=start-.5,stop-.5
     def mapped(x,y):
-        return (float(b.origin+((x-a.origin)/a.step-start)*b.step),float(y))
+        return (float(b.origin+((x-a.origin)/a.step-start+destination)*b.step),
+                float(y if g.y==h.y else h.y.origin+(y-g.y.origin)*h.y.step/g.y.step))
     def clip(p,q):
         u,v=(p[0]-a.origin)/a.step,(q[0]-a.origin)/a.step
         if u==v:

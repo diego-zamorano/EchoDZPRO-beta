@@ -272,8 +272,19 @@ class TrackMap(pg.PlotWidget):
             if ref is None:continue
             p,j=ref
             xy=track_point(self._profile_tracks.get(p.source),j)
+            if mark.kind=="ground":
+                from .qt_annotations import native_ground
+                from echodzpro.waypoints import bottom_position
+                from echodzpro.rsd_crs import effective_rsd_crs
+                from pyproj import Transformer
+                if not self.projected:continue
+                try:
+                    sample=native_ground(plot,p,j,mark.points[0])
+                    lon,lat=bottom_position(p,j,sample,effective_rsd_crs(p,self.owner.session.project))
+                    xy=Transformer.from_crs(4326,3857,always_xy=True).transform(lon,lat,errcheck=True)
+                except (ValueError,RuntimeError,IndexError):continue
             if xy is None:continue
-            item=pg.ScatterPlotItem([xy[0]],[xy[1]],symbol="d" if mark.kind=="waypoint" else "+",size=12,brush=mark.color,pen=pg.mkPen(mark.color,width=2))
+            item=pg.ScatterPlotItem([xy[0]],[xy[1]],symbol="t" if mark.kind=="ground" else "d" if mark.kind=="waypoint" else "+",size=12,brush=mark.color,pen=pg.mkPen(mark.color,width=2))
             self.addItem(item,ignoreBounds=True);item.setZValue(18);self._mark_items.append(item)
 
     def update_cursor(self,reference):
