@@ -271,7 +271,10 @@ class ProfilePlot(pg.PlotWidget):
                 self.notice.setToolTip(label+" | Amplitude: "+p.amplitude_unit+
                                        " | "+" ".join(g.notes))
             if pair is not None:
-                self._base_notice+=" | Unmatched pings retained; blank opposite side"
+                if pair.aligned:
+                    self._base_notice += f" | {pair.aligned} pairs aligned within 4 ms"
+                if np.any(pair.rows < 0):
+                    self._base_notice+=" | Unmatched pings retained; blank opposite side"
                 if any(q.amplitude_unit==RAW3 for q in pair.profiles) and p.amplitude_unit!=RAW3:
                     self._base_notice+=" | Legacy 16-bit view (3-byte layout unvalidated)"
             original=pair.frame() if pair is not None else render_frame(p,g)

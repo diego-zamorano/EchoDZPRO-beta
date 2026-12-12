@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import QHBoxLayout, QToolButton, QMenu, QInputDialog, QListWidgetItem, QWidget, QLabel, QSizePolicy
 from echodzpro.processing import Operation, PARAMS
+from echodzpro.horizon_layers import Frozen, MUTES
 from echodzpro import filters1d, gains
 from echodzpro.domain import Modality
 from .icons import tool_icon
@@ -34,7 +35,12 @@ class ProcessingPanel:
         menu=QMenu(add)
         self.filter_menu=menu.addMenu("1D-Filter")
         self.gain_menu=menu.addMenu("Gain")
+        self.horizon_menu = menu.addMenu("Horizon filters")
+        self.horizon_menu.addAction("Flatten preview...", self.flatten_preview)
         for op in Operation:
+            if op in MUTES:
+                self.horizon_menu.addAction(str(op)+"...", lambda checked=False,o=op:self.add(o))
+                continue
             target=self.filter_menu if op in filters1d.PARAMS else self.gain_menu if op in gains.PARAMS else menu
             target.addAction("Gain (scalar)" if op is Operation.GAIN else str(op),lambda checked=False,o=op:self.add(o))
         menu.addSeparator()
@@ -83,6 +89,9 @@ class ProcessingPanel:
     @staticmethod
     def layer_label(layer):
         value=layer.value
+        if isinstance(value,Frozen):
+            ids = ", ".join(f"P{i}" for i in value.ids)
+            return f"{layer.operation} {ids} (frozen, taper {value.taper:g} ms, width {value.width:g} ms)"
         detail=", ".join(f"{x:g}" for x in value) if isinstance(value,tuple) else f"{value:g}"
         return f"{layer.operation} {detail}".strip()
 
@@ -126,6 +135,7 @@ class ProcessingPanel:
         seismic=p is not None and p.modality is Modality.SEISMICS
         self.filter_menu.setEnabled(seismic)
         self.gain_menu.setEnabled(seismic)
+        self.horizon_menu.setEnabled(seismic)
         self.paste_action.setEnabled(seismic and bool(self.paste_sources()))
         for key in ("rename","delete"): self.buttons[key].setEnabled(l is not None and not l.locked)
         for key,delta in (("stretch_v",1),("shrink_v",-1)):
@@ -179,7 +189,70 @@ class ProcessingPanel:
             self.window.statusBar().showMessage(str(exc),10000)
             return None
 
+    def horizon_values(self, op):
+        catalog = self.window.session.active.catalog
+        ids = [self.window.session.selected_horizon.id]
+        if op is Operation.BETWEEN:
+            options = {f"P{h.id} {h.name}":h.id for h in catalog.horizons if h.id != ids[0]}
+            if not options:
+                raise ValueError("Pick a second horizon first.")
+            name, ok = QInputDialog.getItem(self.window, "Keep interval", "Lower horizon", list(options), 0, False)
+            if not ok:return None
+            ids.append(options[name])
+        width = 0.
+        if op is Operation.BAND:
+            width, ok = QInputDialog.getDouble(self.window, str(op), "Half-width (ms)", 1., .000001, 1e6, 6)
+            if not ok:return None
+        taper, ok = QInputDialog.getDouble(self.window, str(op),
+            f"Freeze P{ids[0]} | Cosine taper (ms). Missing or crossed picks leave traces unchanged.",
+            0., 0., 1e6, 6)
+        if not ok:return None
+        return Frozen.capture(catalog, ids, taper, width)
+
+    def flatten_preview(self):
+        import numpy as np
+        import pyqtgraph as pg
+        from PySide6.QtWidgets import QDialog, QVBoxLayout
+        from PySide6.QtCore import QRectF
+        e = self.window.session.active
+        if not e or e.profile.modality is not Modality.SEISMICS:return
+        try:
+            ref = Frozen.capture(e.catalog, [self.window.session.selected_horizon.id])
+            ns, nt = e.profile.shape
+            cols = np.linspace(0,nt-1,min(nt,1500),dtype=int)
+            samples = np.linspace(0,ns-1,min(ns,1024),dtype=int)
+            result = ref.flatten(e.profile, cols, samples)
+            if not np.isfinite(result).any():raise ValueError("No supported picks at preview resolution.")
+        except ValueError as exc:
+            self.window.statusBar().showMessage(str(exc),10000)
+            return
+        dialog = QDialog(self.window)
+        dialog.setWindowTitle(f"Flatten preview | ORIGINAL | P{ref.ids[0]}")
+        dialog.resize(900,500)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Relative TWT below horizon. Blank columns indicate missing picks. Preview only."))
+        plot = pg.PlotWidget()
+        layout.addWidget(plot)
+        plot.invertY()
+        plot.setLabel("bottom","Trace position (0-based)")
+        plot.setLabel("left","Relative TWT",units="ms")
+        image = pg.ImageItem(result,axisOrder="row-major")
+        dx = (nt-1)/max(1,len(cols)-1) if nt>1 else 1
+        dy = (ns-1)*ref.dt/(len(samples)-1)
+        image.setRect(QRectF(-dx/2,-dy/2,len(cols)*dx,len(samples)*dy))
+        plot.addItem(image)
+        try:dialog.exec()
+        finally:dialog.deleteLater()
+
     def add(self,op):
+        if op in MUTES:
+            try:value = self.horizon_values(op)
+            except ValueError as exc:
+                self.window.statusBar().showMessage(str(exc),10000)
+                return
+            if value is not None and self.command(lambda s:s.add(op,value),"Add "+str(op)):
+                self.widget.setCurrentRow(0)
+            return
         if op in PARAMS:
             value=self.filter_values(op)
             if value is not None:
@@ -196,6 +269,12 @@ class ProcessingPanel:
     def edit(self):
         l=self.selected()
         if l is None or l.locked:return
+        if l.operation in MUTES:
+            from dataclasses import replace
+            taper, ok = QInputDialog.getDouble(self.window, str(l.operation), "Cosine taper (ms)",
+                                                l.value.taper, 0., 1e6, 6)
+            if ok:self.command(lambda s:s.properties(l.id,value=replace(l.value,taper=taper)),"Edit taper")
+            return
         if l.operation in PARAMS:
             value=self.filter_values(l.operation,l.value)
             if value is not None and self.command(lambda s:s.properties(l.id,value=value),"Edit "+str(l.operation)+" layer"):

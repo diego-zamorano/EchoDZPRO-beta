@@ -8,10 +8,15 @@ from numbers import Real
 import math
 import numpy as np
 from . import filters1d, gains
+from .horizon_layers import Frozen, MUTES
 
 PARAMS = {**filters1d.PARAMS, **gains.PARAMS}
 
 class Operation(StrEnum):
+    ABOVE = "Mute Above"
+    BELOW = "Mute Below"
+    BETWEEN = "Mute Between"
+    BAND = "Reflection Band"
     GAIN = "Gain"
     OFFSET = "Offset"
     DC = 'Remove DC'
@@ -44,7 +49,7 @@ def number(value):
 class Layer:
     id: int
     operation: Operation
-    value: float | tuple[float,...]
+    value: float | tuple[float,...] | Frozen
     visible: bool = True
     locked: bool = False
 
@@ -52,7 +57,13 @@ class Layer:
         if type(self.id) is not int or self.id<1:
             raise ValueError("Positive layer ID required.")
         object.__setattr__(self,"operation",Operation(self.operation))
-        if self.operation in PARAMS:
+        if self.operation in MUTES:
+            frozen = Frozen(**self.value) if isinstance(self.value,dict) else self.value
+            if (not isinstance(frozen,Frozen) or len(frozen.ids)!=1+int(self.operation is Operation.BETWEEN)
+                    or (self.operation is Operation.BAND and frozen.width<=0)):
+                raise ValueError("Invalid horizon layer parameters.")
+            object.__setattr__(self,"value",frozen)
+        elif self.operation in PARAMS:
             if not isinstance(self.value,(tuple,list)) or len(self.value)!=len(PARAMS[self.operation]):
                 raise ValueError("Invalid filter parameter count.")
             object.__setattr__(self,"value",tuple(number(x) for x in self.value))
@@ -111,9 +122,12 @@ class Stack:
 
     @property
     def full_trace(self):
-        return any(l.visible and l.operation in PARAMS for l in self.layers)
+        return any(l.visible and (l.operation in PARAMS or l.operation in MUTES) for l in self.layers)
 
     def validate_profile(self,profile):
+        for layer in self.layers:
+            if layer.operation in MUTES:
+                layer.value.validate(profile)
         if any(l.operation in PARAMS for l in self.layers):
             fs=filters1d.sample_rate(profile)
             for l in self.layers:
@@ -127,10 +141,12 @@ class Stack:
     def paste(self,source):
         """Append portable recipes with fresh IDs; no source data copied."""
         if not isinstance(source,Stack):raise TypeError("Expected Stack.")
+        if any(l.operation in MUTES for l in source.layers):
+            raise ValueError("Frozen layers are source-specific and cannot be pasted.")
         rows=tuple(replace(l,id=self.next_id+i) for i,l in enumerate(source.layers))
         return Stack(self.layers+rows,self.next_id+len(rows))
 
-    def evaluate(self,data,valid=None,*,fs=None,distance=None):
+    def evaluate(self,data,valid=None,*,fs=None,distance=None,records=None):
         """Derived float64 copy, NaN for invalid/overflow; never fill missing data."""
         a=np.array(data,dtype=np.float64,copy=True)
         if valid is not None:
@@ -142,7 +158,9 @@ class Stack:
         with np.errstate(over="ignore",invalid="ignore"):
             for l in self.layers:
                 if l.visible:
-                    if l.operation is Operation.GAIN:
+                    if l.operation in MUTES:
+                        a=l.value.apply(l.operation,a,records)
+                    elif l.operation is Operation.GAIN:
                         a*=l.value
                     elif l.operation is Operation.OFFSET:
                         a+=l.value
@@ -155,7 +173,7 @@ class Stack:
 
     def dump(self):
         return {"next_id":self.next_id,"layers":[{"id":l.id,"operation":str(l.operation),
-                "value":list(l.value) if isinstance(l.value,tuple) else l.value,"visible":l.visible,"locked":l.locked} for l in self.layers]}
+                "value":l.value.dump() if isinstance(l.value,Frozen) else list(l.value) if isinstance(l.value,tuple) else l.value,"visible":l.visible,"locked":l.locked} for l in self.layers]}
 
     @classmethod
     def load(cls,obj):

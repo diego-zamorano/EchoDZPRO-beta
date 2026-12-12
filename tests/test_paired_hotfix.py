@@ -69,3 +69,36 @@ def test_crs_choices():
     assert options[-1][1] is None
     for name,code in options:assert validate_rsd_crs(code)==code
     assert "EPSG:4269" in dict((code,name) for name,code in options)
+
+def staggered(tmp_path, timeline):
+    records = [record(11 if side==2 else 13,side,ns=4,width=3,tick=t,extra=metadata())
+               for side,t in timeline]
+    return tuple(e.profile for e in import_rsd(write(tmp_path,head()+b"".join(records))).project.entries)
+
+
+def test_small_interleaved_skew_retains_exact_native_samples(tmp_path):
+    a,b=staggered(tmp_path,[(2,100),(3,101),(2,180),(3,184),(2,260),(3,260)])
+    pair=PairView.create(a,b)
+    assert pair.aligned==2
+    np.testing.assert_array_equal(pair.rows,[[0,0],[1,1],[2,2]])
+    np.testing.assert_array_equal(a.trace_axes[0].values,[100,180,260])
+    np.testing.assert_array_equal(b.trace_axes[0].values,[101,184,260])
+    for row in range(3):
+        for side,x in enumerate((-3.,3.)):
+            hit=pair.point(x,row)
+            assert hit and hit[0] is (a,b)[side] and hit[1]==row
+
+
+def test_missing_side_not_filled_or_shifted(tmp_path):
+    a,b=staggered(tmp_path,[(2,100),(3,101),(2,180),(2,260),(3,262),(2,340),(3,345)])
+    pair=PairView.create(a,b)
+    assert pair.aligned==2
+    np.testing.assert_array_equal(pair.rows,[[0,0],[1,-1],[2,1],[3,-1],[-1,2]])
+    assert pair.point(3.,1) is None
+
+
+def test_dense_or_repeated_clock_never_inferred(tmp_path):
+    a,b=staggered(tmp_path,[(2,10),(3,12),(2,14),(3,16)])
+    assert PairView.create(a,b).aligned==0
+    a,b=staggered(tmp_path,[(2,10),(3,11),(2,10),(3,90)])
+    assert PairView.create(a,b).aligned==0

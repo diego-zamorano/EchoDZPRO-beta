@@ -171,7 +171,7 @@ def sample_grid(profile,g,si,ti,processing=None):
         block=max(1,min(48,1000000//profile.shape[0]))
         for k in range(0,len(ti),block):
             cols=ti[k:k+block]
-            result=processing.evaluate(profile.amplitudes[:,cols],profile.valid_mask[:,cols],fs=fs,distance=None if distance is None else distance[cols])
+            result=processing.evaluate(profile.amplitudes[:,cols],profile.valid_mask[:,cols],fs=fs,records=profile.record_ids[cols],distance=None if distance is None else distance[cols])
             data[:,k:k+len(cols)]=result[native_si,:]
     elif processing is not None and processing.layers:
         data=processing.evaluate(raw,valid)

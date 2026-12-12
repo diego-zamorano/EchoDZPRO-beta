@@ -65,3 +65,42 @@ def paired_preview(port,starboard,*,max_samples=1024,max_pairs=2048):
         bottom=np.where((bottom>=d.start[ti])&(bottom<=d.end[ti]),bottom,np.nan)
         result.append((data,g.x.bounds, -bottom if k==0 else bottom))
     return count,tuple(result)
+
+def display_pairs(port, starboard):
+    """Pair only for the combined viewer, without changing raw times or exports.
+
+    Three Garmin recordings showed 0..4 ms skew within an interleaved pair,
+    versus >=68 ms between successive pings on either beam. Exact matches
+    take precedence; allow a small skew only for isolated adjacent records.
+    """
+    exact = exact_pairs(port, starboard)
+    times = []
+    for p in (port, starboard):
+        t = next((a.values for a in p.trace_axes
+                  if str(a.kind) == "acquisition_time" and a.unit == "ms"), None)
+        if (t is None or len(t) < 2 or not np.isfinite(t).all() or np.any(t < 0)
+                or np.any(np.diff(t) <= 0) or np.any(p.record_ids[1:] <= p.record_ids[:-1])):
+            return exact, 0
+        times.append(np.asarray(t, dtype=float))
+    a,b = times
+    # Only port followed by starboard in source order, before the next port.
+    i = np.arange(len(a))
+    j = np.searchsorted(starboard.record_ids, port.record_ids, side="right")
+    valid = j < len(b)
+    i,j = i[valid],j[valid]
+    adjacent = np.searchsorted(port.record_ids, starboard.record_ids[j], side="left") == i+1
+    def spacing(t):
+        gaps = np.diff(t)
+        return np.minimum(np.r_[np.inf,gaps], np.r_[gaps,np.inf])
+    delta = b[j]-a[i]
+    safe = (adjacent & (delta > 0) & (delta <= 4)
+            & (spacing(a)[i] > 2*delta) & (spacing(b)[j] > 2*delta)
+            & ~np.isin(i,exact[:,0]) & ~np.isin(j,exact[:,1]))
+    extra = np.column_stack((i[safe],j[safe]))
+    if not len(extra):
+        return exact, 0
+    combined = np.vstack((exact,extra))
+    combined = combined[np.argsort(combined[:,0])]
+    if np.any(np.diff(combined[:,1]) <= 0):
+        return exact, 0
+    return combined, len(extra)

@@ -1,7 +1,7 @@
 """Combined SideVu display. Native streams and unmatched records remain independent."""
 from dataclasses import dataclass
 import numpy as np
-from .sidevu import exact_pairs, side_of, display_counts
+from .sidevu import display_pairs, side_of, display_counts
 from .viewer import Geometry, DisplayAxis, Frame, geometry, _indices, native_value
 
 @dataclass(eq=False)
@@ -10,14 +10,15 @@ class PairView:
     starboard: object
     rows: np.ndarray
     geometry: Geometry
+    aligned: int = 0
 
     @classmethod
     def create(cls,port,starboard):
-        pairs=exact_pairs(port,starboard)
+        pairs,aligned=display_pairs(port,starboard)
         gp,gs=geometry(port),geometry(starboard)
         if gp.x.label!="Slant range (m)" or gs.x.label!="Slant range (m)":
             raise ValueError("Combined SideVu requires metric ranges on both sides.")
-        # Keep all pings. Merge only exact, unique time matches. Sort by source
+        # Keep all pings. Align only unambiguous timestamp pairs. Sort by source
         # record order; unmatched pings have a transparent opposite half.
         usedp,useds=set(pairs[:,0]),set(pairs[:,1])
         rows=[tuple(row) for row in pairs]
@@ -33,7 +34,7 @@ class PairView:
         nl, nr=max(1,int(np.ceil(left/step))),max(1,int(np.ceil(right/step)))
         g=Geometry(DisplayAxis(nl+nr,(-nl+.5)*step,step,"Signed slant range (m)"),
                    DisplayAxis(len(rows),0.,1.,"Acquisition row (0-based)"),True)
-        return cls(port,starboard,rows,g)
+        return cls(port,starboard,rows,g,aligned)
 
     @property
     def profiles(self):return self.port,self.starboard

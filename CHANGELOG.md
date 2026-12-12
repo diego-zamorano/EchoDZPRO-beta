@@ -1,3 +1,7 @@
+# EchoDZPRO v0.33 - Frozen horizon filters and SideVu alignment
+
+Use Layers > Add > Horizon filters with the selected picking. Mute Between retains the interval. Blank and crossing references leave traces unchanged. Flatten preview shows original samples below the selected horizon on a relative time axis. Original picking coordinates are unchanged. Includes the SideVu fix from v0.29.4.
+
 # EchoDZPRO v0.32 - Manual and Smart Picking
 
 Undo or redo draft anchors before committing with Enter. Esc discards the draft. Save Picking offers all horizons or one active horizon. Individual imports append a fresh interpretation and preserve existing horizons. A protected RSD bottom can only be restored into an empty unlocked P1. Full catalog files keep the existing schema.

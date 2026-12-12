@@ -912,3 +912,28 @@ def test_individual_picking_gui(window, tmp_path, monkeypatch):
     assert len(window.session.active.catalog.horizons) == count
     window.actions["redo"].trigger()
     assert len(window.session.active.catalog.horizons) == count+1
+
+def test_frozen_horizon_gui(window,qtbot,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    import numpy as np
+    from echodzpro.processing import Operation
+    window.open_demo()
+    panel=window.processing_panel
+    assert not panel.horizon_menu.isEnabled()
+    window.profiles.setCurrentRow(4)
+    assert panel.horizon_menu.isEnabled()
+    window.actions["pick_manual"].trigger()
+    tool=window.plot.picking_tool
+    tool.select(0,1.25)
+    tool.select(8,1.25)
+    qtbot.keyClick(window.plot, Qt.Key.Key_Return)
+    data=window.plot.frame.data.copy()
+    monkeypatch.setattr(QInputDialog,"getDouble",lambda *a:(0.,True))
+    panel.add(Operation.ABOVE)
+    assert len(window.session.active.processing.layers)==1
+    assert np.all(window.plot.frame.data[:8,:9]==0.)
+    np.testing.assert_equal(window.plot.frame.data[:,9:],data[:,9:])
+    window.actions["undo"].trigger()
+    np.testing.assert_equal(window.plot.frame.data,data)
+    window.actions["redo"].trigger()
+    assert np.all(window.plot.frame.data[:8,:9]==0.)

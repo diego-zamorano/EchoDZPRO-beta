@@ -35,6 +35,7 @@ def subset(profile, records, stack=None):
         raise ValueError("Cut requires a contiguous interval of existing original traces.")
     q=profile.take_traces(pos)
     if stack is None:return q
+    stack.validate_profile(profile)
     if stack.full_trace:
         from echodzpro.filters1d import sample_rate
         data=np.empty(q.shape,dtype=float)
@@ -43,7 +44,7 @@ def subset(profile, records, stack=None):
         distance=stack.distance(profile)
         if distance is not None:distance=distance[pos]
         for k in range(0,q.shape[1],block):
-            data[:,k:k+block]=stack.evaluate(q.amplitudes[:,k:k+block],q.valid_mask[:,k:k+block],fs=fs,distance=None if distance is None else distance[k:k+block])
+            data[:,k:k+block]=stack.evaluate(q.amplitudes[:,k:k+block],q.valid_mask[:,k:k+block],fs=fs,records=q.record_ids[k:k+block],distance=None if distance is None else distance[k:k+block])
     else:data=stack.evaluate(q.amplitudes,q.valid_mask)
     return Profile(source=q.source,modality=q.modality,amplitudes=data,valid_mask=np.isfinite(data),
                    record_ids=q.record_ids,amplitude_unit=q.amplitude_unit,sample_axes=q.sample_axes,
