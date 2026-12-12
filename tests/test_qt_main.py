@@ -1012,3 +1012,28 @@ def test_deconvolution_undo(window,monkeypatch):
         assert not np.array_equal(original,window.plot.frame.data)
         window.actions["undo"].trigger()
         np.testing.assert_equal(window.plot.frame.data,original)
+
+def test_migration_panel(window,monkeypatch):
+    import numpy as np
+    from echodzpro.ui import qt_migration
+    from echodzpro.processing import Operation
+    from PySide6.QtWidgets import QDialog
+    window.open_demo()
+    panel=window.processing_panel
+    assert not panel.migration_menu.isEnabled()
+    window.profiles.setCurrentRow(4)
+    assert panel.migration_menu.isEnabled()
+    original=window.plot.frame.data.copy()
+    monkeypatch.setattr(qt_migration,"configure",lambda *_: None)
+    panel.add(Operation.KIRCHHOFF)
+    assert not panel.history().current.layers
+    values=(1480,2,100,0,0,45,1,.5)
+    monkeypatch.setattr(QDialog,"exec",lambda dialog:0)
+    qt_migration.show_scan(window,panel,Operation.KIRCHHOFF,values,56,[1460,1480])
+    assert not panel.history().current.layers
+    monkeypatch.setattr(qt_migration,"configure",lambda *_: values)
+    panel.add(Operation.KIRCHHOFF)
+    assert panel.history().current.layers
+    assert not np.array_equal(original,window.plot.frame.data)
+    window.actions["undo"].trigger()
+    np.testing.assert_equal(window.plot.frame.data,original)

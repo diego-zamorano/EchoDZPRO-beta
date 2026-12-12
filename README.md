@@ -1,3 +1,7 @@
+# EchoDZPRO v0.37 - Migracion sismica y diagnosticos
+
+Kirchhoff, suma de difracciones y variante experimental con parametros SI, capas reversibles y comparacion local de velocidades. Diagnosticos experimentales disponibles en Python. Geometria y velocidades requieren confirmacion.
+
 # EchoDZPRO v0.36 - Deconvolucion sismica y navegacion en mapa
 
 Filtros causales spiking y predictivo por traza con regularizacion explicita. Arrastre del rectangulo rojo integrado desde v0.29.5.

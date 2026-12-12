@@ -148,6 +148,15 @@ def grid(stack,profile,si,ti):
     """Compute sparse display or Cut using original neighbouring traces."""
     from .filters1d import sample_rate
     from .processing import Stack
+    from . import migration
+    source = None
+    for index, layer in enumerate(stack.layers):
+        if layer.visible and layer.operation in migration.PARAMS:
+            source = stack
+            if index == len(stack.layers)-1:
+                return migration.migrated_grid(source,index,profile,si,ti)
+            stack = Stack(source.layers[index+1:],stack.next_id)
+            break
     fs=sample_rate(profile)
     ns,nt=profile.shape
     distance=stack.distance(profile)
@@ -163,7 +172,9 @@ def grid(stack,profile,si,ti):
             hi=min(nt,int(indices[stop-1])+1+margin)
             selected=indices[start:stop]-lo
             sl=slice(lo,hi)
-            y=s.evaluate(profile.amplitudes[:,sl],profile.valid_mask[:,sl],fs=fs,
+            raw = (profile.amplitudes[:,sl] if source is None else
+                   migration.migrated_grid(source,index,profile,np.arange(ns),np.arange(lo,hi)))
+            y=s.evaluate(raw,profile.valid_mask[:,sl],fs=fs,
                 records=profile.record_ids[sl],distance=None if distance is None else distance[sl],
                 offset=lo,total=nt,backgrounds=backgrounds)
             yield slice(start,stop),y[:,selected]

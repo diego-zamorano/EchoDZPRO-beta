@@ -7,13 +7,16 @@ from enum import StrEnum
 from numbers import Real
 import math
 import numpy as np
-from . import filters1d, gains, spatial
+from . import filters1d, gains, spatial, migration
 from .horizon_layers import Frozen, MUTES
 from .trace_qc import Selection
 
-PARAMS = {**filters1d.PARAMS, **gains.PARAMS, **spatial.PARAMS}
+PARAMS = {**filters1d.PARAMS, **gains.PARAMS, **spatial.PARAMS, **migration.PARAMS}
 
 class Operation(StrEnum):
+    KIRCHHOFF = migration.KIRCHHOFF
+    DIFFRACTION = migration.STACK
+    EXPERIMENTAL = migration.EXPERIMENTAL
     STRIPE = spatial.STRIPE
     RUNNING = spatial.MEAN
     SUBTRACT = spatial.SUB
@@ -148,9 +151,11 @@ class Stack:
 
     @property
     def spatial_grid(self):
-        return any(l.visible and l.operation in spatial.PARAMS for l in self.layers)
+        return any(l.visible and (l.operation in spatial.PARAMS or l.operation in migration.PARAMS) for l in self.layers)
 
     def validate_profile(self,profile):
+        if sum(l.operation in migration.PARAMS for l in self.layers)>1:
+            raise ValueError("Use one migration per profile.")
         if self.spatial_grid:
             margin=sum(spatial.halo(l.operation,l.value) for l in self.layers if l.visible and l.operation in spatial.PARAMS)
             if margin*profile.shape[0]>2000000:
@@ -165,6 +170,10 @@ class Stack:
             fs=filters1d.sample_rate(profile)
             for l in self.layers:
                 if l.operation in filters1d.PARAMS:filters1d.validate(l.operation,l.value,fs,profile.shape[0])
+                elif l.operation in migration.PARAMS:
+                    migration.geometry(profile,l.value)
+                    if l.operation == migration.EXPERIMENTAL and any(l.value[3:7]):
+                        raise ValueError("Experimental sum needs zero offset, fixed aperture and no anti-alias.")
                 elif l.operation in spatial.PARAMS:spatial.validate(l.operation,l.value,fs,profile.shape[0])
                 elif l.operation in gains.PARAMS:gains.validate(l.operation,l.value,fs,profile.shape[0])
             if any(l.operation == gains.HORIZONTAL for l in self.layers):gains.profile_distance(profile)
@@ -175,7 +184,7 @@ class Stack:
     def paste(self,source):
         """Append portable recipes with fresh IDs; no source data copied."""
         if not isinstance(source,Stack):raise TypeError("Expected Stack.")
-        if any(l.operation in MUTES or l.operation is Operation.EXCLUDE for l in source.layers):
+        if any(l.operation in MUTES or l.operation is Operation.EXCLUDE or l.operation in migration.PARAMS for l in source.layers):
             raise ValueError("Frozen layers are source-specific and cannot be pasted.")
         rows=tuple(replace(l,id=self.next_id+i) for i,l in enumerate(source.layers))
         return Stack(self.layers+rows,self.next_id+len(rows))
@@ -200,6 +209,8 @@ class Stack:
                         a*=l.value
                     elif l.operation is Operation.OFFSET:
                         a+=l.value
+                    elif l.operation in migration.PARAMS:
+                        raise ValueError("Migration needs the metric profile grid.")
                     elif l.operation in spatial.PARAMS:
                         a=spatial.apply(l.operation,l.value,fs,a,offset=offset,total=total,
                                         background=None if backgrounds is None else backgrounds.get(l.id))

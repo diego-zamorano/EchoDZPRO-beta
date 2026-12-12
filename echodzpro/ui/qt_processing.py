@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QHBoxLayout, QToolButton, QMenu, QInputDialog, QLi
 from echodzpro.processing import Operation, PARAMS
 from echodzpro.horizon_layers import Frozen, MUTES
 from echodzpro.trace_qc import Selection, QC
-from echodzpro import filters1d, gains, spatial
+from echodzpro import filters1d, gains, spatial, migration
 from echodzpro.domain import Modality
 from .icons import tool_icon
 
@@ -42,7 +42,11 @@ class ProcessingPanel:
         for method in QC:
             self.qc_menu.addAction(method+"...", lambda checked=False,m=method:self.exclude(m))
         self.spatial_menu = menu.addMenu("2D filters")
+        self.migration_menu = menu.addMenu("Time migration")
         for op in Operation:
+            if op in migration.PARAMS:
+                self.migration_menu.addAction(str(op)+"...",lambda checked=False,o=op:self.add(o))
+                continue
             if op in spatial.PARAMS:
                 target = self.qc_menu if op in (spatial.MASK,spatial.REPAIR) else self.spatial_menu
                 target.addAction(str(op),lambda checked=False,o=op:self.add(o))
@@ -101,6 +105,9 @@ class ProcessingPanel:
         value=layer.value
         if isinstance(value, Selection):
             return f"Exclude {len(value.records)} traces ({value.method}, ORIGINAL)"
+        if layer.operation in migration.PARAMS:
+            return (f"{layer.operation} {value[0]:g} m/s, aperture +/-{value[1]:g} m, "
+                    f"{migration.MODELS[int(value[3])]}, offset {value[4]:g} m")
         if isinstance(value,Frozen):
             ids = ", ".join(f"P{i}" for i in value.ids)
             return f"{layer.operation} {ids} (frozen, taper {value.taper:g} ms, width {value.width:g} ms)"
@@ -150,6 +157,7 @@ class ProcessingPanel:
         self.horizon_menu.setEnabled(seismic)
         self.qc_menu.setEnabled(seismic)
         self.spatial_menu.setEnabled(seismic)
+        self.migration_menu.setEnabled(seismic)
         self.paste_action.setEnabled(seismic and bool(self.paste_sources()))
         for key in ("rename","delete"): self.buttons[key].setEnabled(l is not None and not l.locked)
         for key,delta in (("stretch_v",1),("shrink_v",-1)):
@@ -183,6 +191,9 @@ class ProcessingPanel:
             self.window.statusBar().showMessage(str(exc),10000)
 
     def filter_values(self,op,previous=None):
+        if op in migration.PARAMS:
+            from .qt_migration import configure
+            return configure(self,op,previous)
         try:
             p=self.profile();fs=filters1d.sample_rate(p)
             module=spatial if op in spatial.PARAMS else gains if op in gains.PARAMS else filters1d
