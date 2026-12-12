@@ -94,3 +94,23 @@ def test_picking_and_waypoint(tmp_path):
     with zipfile.ZipFile(wp) as z:
         xml=z.read("doc.kml").decode()
     assert "A &amp; B" in xml and "OriginalRecordID" in xml and "-73.100000000000,-50.100000000000" in xml
+
+
+def test_latlon_export_with_no_header(tmp_path):
+    p, data = make(tmp_path)
+    csv = tmp_path / "line_LatLon.csv"
+    rows = "-50.84,-73.10,184.12,1\n-50.84,-73.10,184.12,2\n-50.85,-73.12,185,3\n"
+    csv.write_text(rows, encoding="utf-8-sig")
+    profile = read_bubbles_dat(p, sample_rate_hz=8000, csv_path=csv)
+    c = profile.coordinates
+    assert c.crs == "EPSG:4326"
+    np.testing.assert_array_equal(c.x, [-73.10,-73.10,-73.12])
+    np.testing.assert_array_equal(c.y, [-50.84,-50.84,-50.85])
+    np.testing.assert_array_equal(c.z, [184.12,184.12,185])
+    np.testing.assert_array_equal(profile.amplitudes, data)
+    for name, text in [("plain.csv",rows), ("bad_latlon.csv",rows.replace(",2",",1")),
+                       ("bad_LatLon.csv",rows.replace("-50.85","-91"))]:
+        bad = tmp_path / name
+        bad.write_text(text)
+        with pytest.raises(InvalidRecording):
+            read_bubbles_dat(p, sample_rate_hz=8000, csv_path=bad)

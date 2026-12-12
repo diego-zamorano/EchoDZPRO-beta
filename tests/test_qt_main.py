@@ -792,3 +792,27 @@ def test_bin_utm_dialog_and_cancel(window, tmp_path, monkeypatch):
     assert p.shape == (12, 10)
     assert p.coordinates.crs == "EPSG:32718"
     np.testing.assert_array_equal(p.coordinates.x, 632834 + np.arange(10))
+
+
+@pytest.mark.parametrize("answer", ["Cancel", "No", "Yes"])
+def test_dat_latlon_direction(window, tmp_path, monkeypatch, answer):
+    from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+    from test_bubbles_dat import make
+    path, _ = make(tmp_path)
+    csv = tmp_path / "track_LatLon.csv"
+    csv.write_text("-50,-73,180,1\n-51,-74,181,2\n-52,-75,182,3\n")
+    window.track_plot.set_provider("none")
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([str(path)], ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(csv), ""))
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a: (8000., True))
+    responses = iter([QMessageBox.StandardButton.Yes, getattr(QMessageBox.StandardButton, answer)])
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: next(responses))
+    window.open_rsd()
+    if answer == "Cancel":
+        assert not window.session.entries
+    else:
+        c = window.session.active.profile.coordinates
+        if answer == "No":
+            assert c is None
+        else:
+            assert c.crs == "EPSG:4326" and c.x[0] == -73

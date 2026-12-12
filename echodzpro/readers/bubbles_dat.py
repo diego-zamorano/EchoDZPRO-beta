@@ -1,5 +1,6 @@
 """Verified Bubbles DAT variant: invariant 158-byte header and IEEE float32."""
 import csv, hashlib, math
+from pathlib import Path
 import numpy as np
 from .io import ByteSource, CancellationToken, InvalidRecording, BudgetExceeded, SourceChanged
 from .formats import default_registry, Format
@@ -14,6 +15,17 @@ def read_csv(path, nt, token=None):
     with open(path,encoding="utf-8-sig",newline="") as f:
         reader=csv.reader(f)
         names=next(reader,[])
+        # The named LatLon export has no header. Keep the first trace and
+        # never apply this convention to an arbitrary four-column CSV.
+        if Path(path).name.casefold().endswith("_latlon.csv") and len(names)==4:
+            try:
+                tuple(map(float, names))
+            except ValueError:
+                pass  # Standard named columns can use the same file suffix.
+            else:
+                f.seek(0)
+                reader = csv.reader(f)
+                names = ["latitude_deg", "longitude_deg", "altitude_m", "trace"]
         for i,n in enumerate(names):
             k=n.strip().lower(); k=aliases.get(k,k)
             if k in cols:raise InvalidRecording("Duplicate CSV column.")

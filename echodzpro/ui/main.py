@@ -779,13 +779,28 @@ class MainWindow(QMainWindow):
                         if answer==QMessageBox.StandardButton.Yes:
                             csv_path,_=QFileDialog.getOpenFileName(self,"Trace-matched GPS CSV",str(source.parent),"CSV (*.csv *.CSV)")
                             if not csv_path:return
-                    opt["csv_path"]=str(csv_path) if csv_path else None
+                    if ext == ".dat" and csv_path and str(csv_path).lower().endswith("_latlon.csv"):
+                        answer = QMessageBox.question(
+                            self, "Check trace direction",
+                            f"{source.name}\nSome DAT exports reverse the BIN trace order. "
+                            "Row numbers alone cannot verify GPS direction. "
+                            "Does the first CSV row correspond to the first DAT trace? "
+                            "Choose No to open without this CSV.",
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No |
+                            QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+                        if answer == QMessageBox.StandardButton.Cancel:return
+                        if answer == QMessageBox.StandardButton.No:
+                            # An empty path also suppresses fallback to a different sibling CSV.
+                            opt["csv_path"] = ""
+                        else:opt["csv_path"] = str(csv_path)
+                    else:
+                        opt["csv_path"]=str(csv_path) if csv_path else None
                     if ext == ".bin" and csv_path:
                         crs, ok = QInputDialog.getText(
                             self, "BIN coordinates",
                             "For headerless Easting, Northing, elevation (m), trace (1-based), "
                             "enter the projected CRS (e.g. EPSG:32718). "
-                            "Leave blank for a geographic CSV with named columns.")
+                            "Leave blank for geographic CSV with headers or *_LatLon.csv (lat, lon, elevation, trace).")
                         if not ok:return
                         opt["crs"] = crs.strip() or None
                     if (reflex or ext in (".sgy",".segy")) and not csv_path:

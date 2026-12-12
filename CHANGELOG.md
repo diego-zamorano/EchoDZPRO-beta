@@ -1,3 +1,7 @@
+# EchoDZPRO v0.29.2
+
+Read headerless *_LatLon.csv with trace validation. Ask for DAT direction confirmation before linking these coordinates. Preserve original sample order. Extend real profile and Qt tests.
+
 # EchoDZPRO v0.29.1
 
 Projected BIN trace CSV with explicit horizontal CRS and validated one-based sequence. Avoid implicit scalar conversion for single-point map tracks. Add opt-in real project, picking and channel regression tests.

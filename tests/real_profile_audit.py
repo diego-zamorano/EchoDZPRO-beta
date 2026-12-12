@@ -30,7 +30,12 @@ def test_native_profile(qtbot, tmp_path):
         assert p.source == q.source
         np.testing.assert_array_equal(p.record_ids, q.record_ids)
         assert hashlib.sha256(p.amplitudes).digest() == hashlib.sha256(q.amplitudes).digest()
-        if path.suffix.lower() == ".bin" and options.get("crs") and options.get("csv_path"):
+        if str(options.get("csv_path", "")).lower().endswith("_latlon.csv"):
+            c = q.coordinates
+            np.testing.assert_array_equal(np.column_stack((c.y, c.x, c.z, q.record_ids)),
+                                          np.loadtxt(options["csv_path"], delimiter=","))
+            assert c.crs == "EPSG:4326"
+        elif path.suffix.lower() == ".bin" and options.get("crs") and options.get("csv_path"):
             c = q.coordinates
             np.testing.assert_array_equal(np.column_stack((c.x, c.y, c.z, q.record_ids)),
                                           np.loadtxt(options["csv_path"], delimiter=","))

@@ -1,4 +1,8 @@
-# EchoDZPRO v0.29.1 - Windows seismic audit
+# EchoDZPRO v0.29.2 - Bubbles geographic CSV
+
+Attach a headerless *_LatLon.csv in latitude, longitude, elevation (m), trace (1...N) order. For DAT, verify trace direction before attaching GPS. Reversed exports require a separately verified coordinate table in DAT order. See docs/validacion_v0_29_2.md.
+
+## v0.29.1 - Windows seismic audit
 
 For a headerless Float32 little-endian BIN, confirm the sampling rate and samples per trace. Attach a CSV with named geographic columns or select the projected format by entering a known metric CRS. Projected CSV rows must be Easting, Northing, elevation in metres, trace number (1 through N), without a header. No vertical datum is inferred. Save the project to retain imported coordinates.
 
