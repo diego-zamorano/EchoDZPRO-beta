@@ -1,4 +1,4 @@
-﻿# EchoDZPRO v0.29.1 — Auditoría ampliada en Windows
+# EchoDZPRO v0.29.1 — Auditoría ampliada en Windows
 
 El informe anterior conserva la evidencia del primer candidato. Esta revisión incorpora el formato BIN confirmado, otras dos adquisiciones sísmicas y un tercer RSD. La prueba con el RSD 1452 no reproduce la grabación histórica 1254.
 

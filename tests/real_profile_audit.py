@@ -89,4 +89,3 @@ def check_segment(window, qtbot, profile, tmp_path, mode):
     window.actions["redo"].trigger()
     assert window.session.active.catalog.get(horizon).picks == picks
     window.actions["undo"].trigger()
-
