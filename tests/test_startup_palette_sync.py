@@ -85,3 +85,12 @@ def test_splash_asset_and_metadata():
     assert "Diego Zamorano and Andrés Rivera" in source
     assert "University of Chile · 2026" in source and "__version__" in source
     assert "sonar_symbol.png" in (root/"Build_Windows.bat").read_text()
+
+def test_sonardzpro_tables():
+    import hashlib
+    expected = {
+        "Thermal": "d99342504f87498bede16322d16f6acb1a8a1575449be4765e07249a59380f7a",
+        "SonarDZPRO Seismic": "0c432882912ca01778cd991c3b4068201e3a440098403033c9df966137594d61",
+    }
+    for name,digest in expected.items():
+        assert hashlib.sha256(palette(name).tobytes()).hexdigest()==digest

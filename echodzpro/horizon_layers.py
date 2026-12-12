@@ -10,7 +10,8 @@ def axis(profile):
     from .picking.unified import axis as twt
     return twt(profile)
 
-MUTES = ("Mute Above", "Mute Below", "Mute Between", "Reflection Band")
+TOP = "Top Mute"
+MUTES = (TOP, "Mute Above", "Mute Below", "Mute Between", "Reflection Band")
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,8 @@ class Frozen:
     rows: tuple
     taper: float
     width: float
+    shape: str = "cosine"
+    waiting: bool = False
 
     def __post_init__(self):
         if (not isinstance(self.source, str) or not isinstance(self.stream, str)
@@ -48,7 +51,11 @@ class Frozen:
                 raise ValueError("Invalid frozen trace or TWT.")
         if len(self.lookup) != len(self.rows) or not self.rows:
             raise ValueError("Missing or duplicate frozen records.")
-        if not any(self.supported(r[1:]) for r in self.rows):
+        if self.shape not in ("linear","cosine","exponential") or type(self.waiting) is not bool:
+            raise ValueError("Invalid transition.")
+        if self.waiting and any(v is not None for r in self.rows for v in r[1:]):
+            raise ValueError("Pending layer cannot hold picks.")
+        if not self.waiting and not any(self.supported(r[1:]) for r in self.rows):
             raise ValueError("No non-crossing picked traces.")
 
     @staticmethod
@@ -63,14 +70,15 @@ class Frozen:
         return {key:getattr(self,key) for key in self.__dataclass_fields__}
 
     @classmethod
-    def capture(cls, catalog, ids, taper=0., width=0.):
+    def capture(cls, catalog, ids, taper=0., width=0., *, shape="cosine", allow_empty=False):
         p = catalog.profile
         dt = 1000/sample_rate(p)
         columns = [catalog.project(i)[0] for i in ids]
         rows = tuple((int(record), *(None if np.isnan(c[j]) else float(c[j]) for c in columns))
                      for j,record in enumerate(p.record_ids))
         return cls(p.source.sha256,p.source.stream,p.shape[0],float(axis(p)[0]),dt,
-                   tuple(ids),rows,taper,width)
+                   tuple(ids),rows,taper,width,shape,
+                   allow_empty and not any(cls.supported(r[1:]) for r in rows))
 
     def validate(self, profile):
         if (profile.source.sha256 != self.source or profile.source.stream != self.stream
@@ -92,6 +100,12 @@ class Frozen:
             if not self.supported(values):
                 continue
             d = t-values[0]
+            if op == TOP:
+                w = np.clip((d+self.taper)/self.taper,0.,1.) if self.taper else (d>=0).astype(float)
+                if self.shape=="cosine":w=(1-np.cos(np.pi*w))/2
+                if self.shape=="exponential":w=np.expm1(4*w)/np.expm1(4.)
+                data[:,j] = data[:,j].astype(np.float32)*w.astype(np.float32)
+                continue
             if op == "Mute Above":
                 w = ramp(d)
             elif op == "Mute Below":

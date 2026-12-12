@@ -230,7 +230,7 @@ def geometry(profile, params):
     return x, seg, 1/fs, t0
 
 
-def migrated_grid(stack, index, profile, si, ti, progress=None):
+def migrated_grid(stack, index, profile, si, ti, progress=None, *, return_mask=False):
     """Evaluate upstream layers on full input aperture, even for sparse views."""
     from .processing import Stack
     from .spatial import grid
@@ -241,6 +241,13 @@ def migrated_grid(stack, index, profile, si, ti, progress=None):
     ns, nt = profile.shape
     ti = np.asarray(ti, dtype=int)
     out = np.empty((len(si),len(ti)))
+    from .spatial import LOW_MASK
+    mute = next((l for l in prefix.layers if l.visible and l.operation==LOW_MASK),None)
+    protected = None
+    if mute:
+        from .dropout import detect,noise_floor
+        protected = np.zeros(out.shape,dtype=bool)
+        floor = noise_floor(profile.amplitudes,profile.valid_mask)
     order = np.argsort(ti)
     limit = max(1, 2000000//ns)
     first = 0
@@ -270,8 +277,15 @@ def migrated_grid(stack, index, profile, si, ti, progress=None):
             model=MODELS[int(model)], offset=offset, angle=angle or None,
             antialias=bool(aa), rows=si, targets=targets-lo, origin=t0,
             progress=report if progress else None)
+        if mute:
+            radius=int(mute.value[1])
+            sl=slice(max(0,start-radius),min(nt,targets[-1]+radius+1))
+            raw=np.where(profile.valid_mask[:,sl],profile.amplitudes[:,sl],np.nan).astype(float)
+            bad=detect(raw,1/dt,mute.value,profile.record_ids[sl],floor)[1]
+            protected[:,pos]=bad[np.ix_(si,targets-sl.start)]
         first = last
-    return out
+    if protected is not None:out[protected & np.isfinite(out)]=0.
+    return (out,protected) if return_mask else out
 
 def scan_metrics(images):
     """Compare equal support. Coherence describes adjacent columns only."""

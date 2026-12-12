@@ -18,8 +18,28 @@ _COLORS={
  "Red–White–Blue":((112,13,26),(218,99,72),(245,245,245),(76,142,217),(18,42,117)),
  "Seismic":((18,42,117),(76,142,217),(245,245,245),(218,99,72),(112,13,26)),
 }
-PALETTE_NAMES=tuple(n for n in _COLORS if n!="Inverse grayscale")
+RSD_DEFAULT = "Thermal"
+SEISMIC_DEFAULT = "SonarDZPRO Seismic"
+
+
+def _sonar_lut(name):
+    # sonarMain3122.m, paletteList entries 1 (hot) and 7 (colorRamp).
+    if name == RSD_DEFAULT:
+        i = np.arange(1,257,dtype=float)
+        rgb = np.clip(np.column_stack((i/96,(i-96)/96,(i-192)/64)),0.,1.)
+    else:
+        anchors = np.array([[.05,.12,.48],[.16,.54,.85],[1.,1.,1.],
+                            [.89,.36,.21],[.44,.03,.09]])
+        rgb = np.column_stack([np.interp(np.linspace(0,1,256),np.linspace(0,1,5),c)
+                               for c in anchors.T])
+    return np.floor(255*rgb+.5).astype(np.uint8)
+
+
+PALETTE_NAMES=(RSD_DEFAULT,SEISMIC_DEFAULT)+tuple(n for n in _COLORS if n!="Inverse grayscale")
 def palette(name,inverse=False):
+    if name in (RSD_DEFAULT,SEISMIC_DEFAULT):
+        lut=_sonar_lut(name)
+        return lut[::-1].copy() if inverse else lut
     anchors=np.asarray(_COLORS[name],dtype=float)
     x=np.linspace(0,1,len(anchors)); q=np.linspace(0,1,256)
     lut=np.rint(np.column_stack([np.interp(q,x,anchors[:,i]) for i in range(3)])).astype(np.uint8)

@@ -1,3 +1,7 @@
+# EchoDZPRO v0.39 - Auditoria de interpretacion y filtros
+
+Flujos de interpretacion sobre TXT y RSD, Top Mute por destino y deteccion de perdidas por RMS. Integra las paletas y el mapa de v0.37.1.
+
 # EchoDZPRO v0.38 - Anotaciones y diagnostico de multiplos
 
 Prediccion y candidatos de multiplos en TWT. Medidas verticales y AB. Borrado reversible por vista, persistencia de anotaciones en Merge y estimacion opcional de puntos de fondo SideVu.

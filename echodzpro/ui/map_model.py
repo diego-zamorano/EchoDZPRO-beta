@@ -2,11 +2,19 @@
 import numpy as np
 from echodzpro.georeference import native_track
 
+def native_txt(profile):
+    c = profile.coordinates
+    return (profile.source.stream == "bubbles:txt" and c is not None
+            and c.x_unit == c.y_unit == "deg" and c.crs is None)
+
+
 def compatible(a,b):
     if a.coordinates is None or b.coordinates is None: return False
     x,y=a.coordinates,b.coordinates
     if (x.x_unit,x.y_unit,x.crs)!=(y.x_unit,y.y_unit,y.crs): return False
     if x.crs is not None: return True
+    if native_txt(a) and native_txt(b):
+        return True
     # RSD longitude/latitude share the native Garmin encoding, not a certified datum.
     return ((a.source.stream.startswith("rsd:") and b.source.stream.startswith("rsd:")
              and (x.x_unit,x.y_unit)==("deg","deg")) or a.source.sha256==b.source.sha256)
@@ -137,6 +145,12 @@ def project_tracks(entries, active, project, cache=None, txt_wgs84=()):
             cache[key]=(native,mapped)
         return cache[key]
     if active is None:return (),False
+    # Show the complete native TXT group even with mixed remembered settings.
+    # No unconfirmed station is projected or used to fetch tiles.
+    if native_txt(active.profile):
+        group = [e for e in entries if native_txt(e.profile)]
+        if any(map_crs(e.profile) is None and get(e)[0] is not None for e in group):
+            return tuple((e.id,t) for e in group if (t:=get(e)[0]) is not None),False
     native,mapped=get(active)
     if mapped is not None or native is None:
         result=tuple((e.id,t) for e in entries if (t:=get(e)[1]) is not None)

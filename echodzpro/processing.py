@@ -28,9 +28,12 @@ class Operation(StrEnum):
     DILATE = spatial.DILATE
     ERODE = spatial.ERODE
     TAPER = spatial.TAPER
+    RMS_MUTE = spatial.LOW_MASK
+    RMS_REPAIR = spatial.LOW_REPAIR
     DROPOUT_MASK = spatial.MASK
     DROPOUT_REPAIR = spatial.REPAIR
     EXCLUDE = "Exclude traces"
+    TOP = "Top Mute"
     ABOVE = "Mute Above"
     BELOW = "Mute Below"
     BETWEEN = "Mute Between"
@@ -87,6 +90,10 @@ class Layer:
             if (not isinstance(frozen,Frozen) or len(frozen.ids)!=1+int(self.operation is Operation.BETWEEN)
                     or (self.operation is Operation.BAND and frozen.width<=0)):
                 raise ValueError("Invalid horizon layer parameters.")
+            if frozen.waiting and (self.visible or self.operation is not Operation.TOP):
+                raise ValueError("Bind a destination horizon before enabling Top Mute.")
+            if self.operation is not Operation.TOP and frozen.shape!="cosine":
+                raise ValueError("Only Top Mute supports non-cosine transitions.")
             object.__setattr__(self,"value",frozen)
         elif self.operation in PARAMS:
             if not isinstance(self.value,(tuple,list)) or len(self.value)!=len(PARAMS[self.operation]):
@@ -161,7 +168,7 @@ class Stack:
             if margin*profile.shape[0]>2000000:
                 raise ValueError("Combined spatial windows exceed the block memory budget.")
         for i,l in enumerate(self.layers):
-            if l.operation in (spatial.MASK,spatial.REPAIR) and i!=0:
+            if l.operation in spatial.DROPOUT and i!=0:
                 raise ValueError("Dropout detection must be first, before any mute or processing layer.")
         for layer in self.layers:
             if layer.operation in MUTES or layer.operation is Operation.EXCLUDE:
@@ -181,15 +188,25 @@ class Stack:
     def distance(self,profile):
         return gains.profile_distance(profile) if any(l.visible and l.operation==gains.HORIZONTAL for l in self.layers) else None
 
-    def paste(self,source):
+    def paste(self,source,*,destination=None,bottom_id=None):
         """Append portable recipes with fresh IDs; no source data copied."""
         if not isinstance(source,Stack):raise TypeError("Expected Stack.")
-        if any(l.operation in MUTES or l.operation is Operation.EXCLUDE or l.operation in migration.PARAMS for l in source.layers):
+        if any((l.operation in MUTES and l.operation is not Operation.TOP)
+               or l.operation is Operation.EXCLUDE or l.operation in migration.PARAMS for l in source.layers):
             raise ValueError("Frozen layers are source-specific and cannot be pasted.")
-        rows=tuple(replace(l,id=self.next_id+i) for i,l in enumerate(source.layers))
+        def copy_layer(layer,i):
+            if layer.operation is not Operation.TOP:
+                return replace(layer,id=self.next_id+i)
+            if destination is None or bottom_id is None:
+                raise ValueError("Choose the destination bottom horizon.")
+            value=Frozen.capture(destination,[bottom_id],layer.value.taper,
+                                 shape=layer.value.shape,allow_empty=True)
+            return replace(layer,id=self.next_id+i,value=value,
+                           visible=layer.visible and not value.waiting)
+        rows=tuple(copy_layer(l,i) for i,l in enumerate(source.layers))
         return Stack(self.layers+rows,self.next_id+len(rows))
 
-    def evaluate(self,data,valid=None,*,fs=None,distance=None,records=None,offset=0,total=None,backgrounds=None):
+    def evaluate(self,data,valid=None,*,fs=None,distance=None,records=None,offset=0,total=None,backgrounds=None,protected=None):
         """Derived float64 copy, NaN for invalid/overflow; never fill missing data."""
         a=np.array(data,dtype=np.float64,copy=True)
         if valid is not None:
@@ -211,14 +228,21 @@ class Stack:
                         a+=l.value
                     elif l.operation in migration.PARAMS:
                         raise ValueError("Migration needs the metric profile grid.")
+                    elif l.operation is Operation.RMS_MUTE:
+                        from .dropout import detect
+                        floor=None if backgrounds is None else backgrounds.get(l.id)
+                        spatial.validate(l.operation,l.value,fs,len(a))
+                        a,protected,_=detect(a,fs,l.value,records,floor)
+                        a=a.astype(np.float32).astype(float)
                     elif l.operation in spatial.PARAMS:
-                        a=spatial.apply(l.operation,l.value,fs,a,offset=offset,total=total,
+                        a=spatial.apply(l.operation,l.value,fs,a,offset=offset,total=total,records=records,
                                         background=None if backgrounds is None else backgrounds.get(l.id))
                     elif l.operation in gains.PARAMS:
                         a=gains.apply(l.operation,l.value,fs,a,distance=distance)
                     else:
                         a=filters1d.apply(l.operation,l.value,fs,a)
                     a[~np.isfinite(a)]=np.nan
+                    if protected is not None:a[protected & np.isfinite(a)]=0.
         return a
 
     def dump(self):

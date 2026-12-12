@@ -48,7 +48,7 @@ class ProcessingPanel:
                 self.migration_menu.addAction(str(op)+"...",lambda checked=False,o=op:self.add(o))
                 continue
             if op in spatial.PARAMS:
-                target = self.qc_menu if op in (spatial.MASK,spatial.REPAIR) else self.spatial_menu
+                target = self.qc_menu if op in spatial.DROPOUT else self.spatial_menu
                 target.addAction(str(op),lambda checked=False,o=op:self.add(o))
                 continue
             if op is Operation.EXCLUDE:continue
@@ -108,6 +108,9 @@ class ProcessingPanel:
         if layer.operation in migration.PARAMS:
             return (f"{layer.operation} {value[0]:g} m/s, aperture +/-{value[1]:g} m, "
                     f"{migration.MODELS[int(value[3])]}, offset {value[4]:g} m")
+        if layer.operation is Operation.TOP:
+            state="awaiting picking" if value.waiting else "frozen"
+            return f"Top Mute P{value.ids[0]} ({state}, {value.shape}, {value.taper:g} ms)"
         if isinstance(value,Frozen):
             ids = ", ".join(f"P{i}" for i in value.ids)
             return f"{layer.operation} {ids} (frozen, taper {value.taper:g} ms, width {value.width:g} ms)"
@@ -244,7 +247,27 @@ class ProcessingPanel:
         if answer == QMessageBox.StandardButton.Yes:
             self.command(lambda s:s.add(Operation.EXCLUDE,value),"Exclude traces")
 
+    def select_bottom(self):
+        horizons=self.window.session.active.catalog.horizons
+        options={f"P{h.id} {h.name}":h.id for h in horizons}
+        name,ok=QInputDialog.getItem(self.window,"Top Mute","Destination bottom horizon",
+                                     list(options),0,False)
+        return options[name] if ok else None
+
+    def top_values(self,previous=None):
+        bottom=self.select_bottom()
+        if bottom is None:return None
+        shapes=["linear","exponential","cosine"]
+        shape,ok=QInputDialog.getItem(self.window,"Top Mute","Transition",shapes,
+                                      shapes.index(previous.shape) if previous else 1,False)
+        if not ok:return None
+        width,ok=QInputDialog.getDouble(self.window,"Top Mute","Transition width (ms)",
+                                        previous.taper if previous else 5.,0.,1e6,6)
+        if not ok:return None
+        return Frozen.capture(self.window.session.active.catalog,[bottom],width,shape=shape)
+
     def horizon_values(self, op):
+        if op is Operation.TOP:return self.top_values()
         catalog = self.window.session.active.catalog
         ids = [self.window.session.selected_horizon.id]
         if op is Operation.BETWEEN:
@@ -328,6 +351,13 @@ class ProcessingPanel:
         if l.operation is Operation.EXCLUDE:
             self.window.statusBar().showMessage("Frozen QC selection. Remove and select again to change IDs.",10000)
             return
+        if l.operation is Operation.TOP:
+            try:value=self.top_values(l.value)
+            except ValueError as exc:
+                self.window.statusBar().showMessage(str(exc),10000)
+                return
+            if value is not None:self.command(lambda s:s.properties(l.id,value=value),"Edit Top Mute")
+            return
         if l.operation in MUTES:
             from dataclasses import replace
             taper, ok = QInputDialog.getDouble(self.window, str(l.operation), "Cosine taper (ms)",
@@ -356,11 +386,23 @@ class ProcessingPanel:
         name,ok=QInputDialog.getItem(self.window,"Paste filters from","Select a source profile:",names,0,False)
         if ok:
             source=sources[names.index(name)]
-            self.command(lambda s:s.paste(source.processing),"Paste filters from "+source.path.name)
+            bottom=None
+            if any(l.operation is Operation.TOP for l in source.processing.layers):
+                bottom=self.select_bottom()
+                if bottom is None:return
+            catalog=self.window.session.active.catalog
+            self.command(lambda s:s.paste(source.processing,destination=catalog,bottom_id=bottom),
+                         "Paste filters from "+source.path.name)
 
     def properties(self,key):
         l=self.selected()
-        if l:self.command(lambda s:s.properties(l.id,**{key:not getattr(l,key)}),"Change layer "+key)
+        if l and key=="visible" and l.operation is Operation.TOP and l.value.waiting:
+            def activate(stack):
+                value=Frozen.capture(self.window.session.active.catalog,l.value.ids,l.value.taper,
+                                     shape=l.value.shape)
+                return stack.properties(l.id,value=value,visible=True)
+            self.command(activate,"Activate Top Mute on destination picks")
+        elif l:self.command(lambda s:s.properties(l.id,**{key:not getattr(l,key)}),"Change layer "+key)
 
     def delete(self):
         l=self.selected()

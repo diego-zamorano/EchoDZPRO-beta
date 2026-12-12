@@ -411,7 +411,7 @@ def test_hotfix_ui(window):
     window.open_demo()
     assert window.findChild(QToolButton,"fileButton") is None
     assert window.findChild(QToolButton,"paletteButton").menu() is not None
-    assert window.plot._palette=="Amber"
+    assert window.plot._palette=="Thermal"
     window.actions["palette_Blue"].trigger()
     assert window.plot._palette=="Blue"
     window.plot.move(zoom=(3,2))
@@ -437,7 +437,7 @@ def test_palette_control_and_single_settings(window,qtbot):
     assert window.plot._palette=="Ocean" and window.plot._palette_inverse
     np.testing.assert_array_equal(window.image.lut,palette("Ocean",True))
     window.profiles.setCurrentRow(3)
-    assert not window.plot._palette_inverse and window.plot._palette=="Amber"
+    assert not window.plot._palette_inverse and window.plot._palette=="Thermal"
     window.profiles.setCurrentRow(0)
     assert window.plot._palette_inverse and window.plot._palette=="Ocean"
     control.inverse.setChecked(False)
@@ -715,7 +715,7 @@ def test_universal_seismic_display(window,qtbot):
     window.profiles.setCurrentRow(4)
     plot=window.plot
     assert plot.getAxis("right").isVisible()
-    assert plot._palette=="Grayscale"
+    assert plot._palette=="SonarDZPRO Seismic"
     raw=plot.profile.amplitudes.copy()
     g=plot.display_geometry
     plot.set_seismic_display(replace(plot.seismic_display,water_velocity=1600.,reverse_polarity=True,distance_labels=True))
@@ -1067,3 +1067,25 @@ def test_multiple_overlay_and_clear_annotations(window,monkeypatch):
     assert tool.marks()==marks
     window.profiles.setCurrentRow(0)
     assert not window.multiples.items and not window.actions["multiples"].isChecked()
+
+def test_top_mute_frozen_undo(window,qtbot,monkeypatch):
+    import numpy as np
+    from PySide6.QtWidgets import QInputDialog
+    from echodzpro.processing import Operation
+    window.open_demo()
+    window.profiles.setCurrentRow(4)
+    tool=window.plot.picking_tool
+    window.actions["pick_manual"].trigger()
+    tool.select(0,2.)
+    tool.select(8,2.)
+    qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+    original=window.plot.frame.data.copy()
+    monkeypatch.setattr(QInputDialog,"getItem",lambda *a:(a[3][a[4]],True))
+    monkeypatch.setattr(QInputDialog,"getDouble",lambda *a:(1.,True))
+    window.processing_panel.add(Operation.TOP)
+    layer=window.session.active.processing.layers[-1]
+    assert layer.value.shape=="exponential"
+    assert not window.plot.frame.data[:9,:9].any()
+    np.testing.assert_equal(window.plot.frame.data[:,9:],original[:,9:])
+    window.actions["undo"].trigger()
+    np.testing.assert_equal(window.plot.frame.data,original)

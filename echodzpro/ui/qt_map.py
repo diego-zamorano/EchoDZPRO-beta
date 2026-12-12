@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt,QRectF,QSignalBlocker,QSettings
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QMenu,QMessageBox,QToolButton,QHBoxLayout
 from .basemap import BASEMAP_NAMES, BASEMAP_CREDITS
 from .qt_tiles import TileLayer
-from .map_model import project_tracks,visible_window,viewport_box,nearest_track,center_range,track_point,union_boxes,follow_bounds
+from .map_model import native_txt,project_tracks,visible_window,viewport_box,nearest_track,center_range,track_point,union_boxes,follow_bounds
 from .icons import tool_icon
 
 class VerticalMapAxis(pg.AxisItem):
@@ -121,7 +121,9 @@ class TrackMap(pg.PlotWidget):
         entry = self.owner.session.active
         if not entry or entry.profile.source.stream != "bubbles:txt":
             return
-        self.map_settings.setValue("txt/" + entry.profile.source.sha256, bool(enabled))
+        for e in self.owner.session.entries:
+            if native_txt(e.profile):
+                self.map_settings.setValue("txt/" + e.profile.source.sha256, bool(enabled))
         self.map_settings.sync()
         for view in dict.fromkeys((self, self.owner.track_plot)):
             view.refresh_tracks()
@@ -197,13 +199,20 @@ class TrackMap(pg.PlotWidget):
                               self.map_settings.value("txt/" + e.profile.source.sha256, False, type=bool))
         if self.txt_button is not None:
             p = active.profile if active else None
-            show = bool(p and p.source.stream == "bubbles:txt" and p.coordinates is not None
-                        and not p.coordinates.crs)
+            show = bool(p and native_txt(p))
             self.txt_button.setVisible(show)
             if show:
-                checked = p.source.sha256 in confirmed
+                group = [e for e in session.entries if native_txt(e.profile)]
+                checked = all(e.profile.source.sha256 in confirmed for e in group)
                 self.txt_button.setChecked(checked)
-                self.txt_button.setText("WGS 84" if checked else "Use WGS 84 map")
+                text = "WGS 84" if checked else "Use WGS 84 map"
+                if len(group)>1:
+                    text = f"WGS 84 ({len(group)} TXT)"
+                self.txt_button.setText(text)
+                self.txt_button.setToolTip(
+                    f"Use WGS 84 on both maps for all {len(group)} open TXT file(s) without a declared CRS. "
+                    "Only enable if their datum is WGS 84. Remembered by file on this computer. "
+                    "Online maps request visible tiles.")
         signature=(tuple(e.profile for e in session.entries),active.id if active else None,session.project.rsd_crs if session.project else None,self.provider,self.basemap,pair,confirmed)
         if signature==self._signature:
             self.update_viewport()
@@ -222,6 +231,7 @@ class TrackMap(pg.PlotWidget):
         self._last_box=None
         self._last_hover=None
         self._tracks,self.projected=project_tracks(session.entries,active,session.project,self._track_cache,confirmed)
+        self._txt_extent = None
         self.getViewBox().setAspectLocked(self.projected)
         p=self.owner.plot
         profiles=p.pair.profiles if p.pair is not None else (p.profile,)
@@ -238,6 +248,10 @@ class TrackMap(pg.PlotWidget):
                 if len(ids):
                     for j,c in ((ids[0],"#16a34a"),(ids[-1],"#dc2626")):
                         self.plot([t.x[j]],[t.y[j]],pen=None,symbol="o",symbolBrush=c,symbolSize=7)
+        if active and native_txt(active.profile):
+            group = [t for id,t in self._tracks if native_txt(entries[id].profile)]
+            if len(group)>1:
+                self._txt_extent = union_boxes(viewport_box(t,(0,len(t.x))) for t in group)
         self.rectangle=pg.PlotDataItem(pen=pg.mkPen("#ef4444",width=2))
         self.rectangle.setZValue(10)
         self.addItem(self.rectangle,ignoreBounds=True)
@@ -316,7 +330,11 @@ class TrackMap(pg.PlotWidget):
         x0,x1,y0,y1=b
         self.rectangle.setData([x0,x1,x1,x0,x0],[y0,y0,y1,y1,y0])
         if self.follow and self._drag is None:
-            bounds=follow_bounds(b,minimum=8. if self.projected else 0.)
+            overview = (self._txt_extent is not None and
+                        window == (0,p.display_geometry.x.count))
+            bounds=follow_bounds(self._txt_extent if overview else b,
+                                 factor=1.12 if overview else 2.5,
+                                 minimum=8. if self.projected else 0.)
             self.getViewBox().setRange(xRange=bounds[0],yRange=bounds[1],padding=0,disableAutoRange=True)
 
     def _inside_window(self, position):

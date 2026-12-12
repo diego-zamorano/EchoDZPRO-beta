@@ -53,9 +53,10 @@ class ProfilePlot(pg.PlotWidget):
         self.notice=None
         self.value_notice=None
         self._base_levels=(0.,1.)
-        self._palette="Amber"
+        from .palettes import RSD_DEFAULT
+        self._palette=RSD_DEFAULT
         self._palette_inverse=False
-        self.set_palette("Amber")
+        self.set_palette(RSD_DEFAULT)
         self._brightness=0.
         self._contrast=1.
         self.seismic_display=SeismicDisplay()
@@ -242,7 +243,8 @@ class ProfilePlot(pg.PlotWidget):
             self._auto_contrast_sample=None
             self._distance_note=""
             if p is not None:
-                default="Grayscale" if p.modality is Modality.SEISMICS else "Amber"
+                from .palettes import SEISMIC_DEFAULT,RSD_DEFAULT
+                default=SEISMIC_DEFAULT if p.modality is Modality.SEISMICS else RSD_DEFAULT
                 name,inv,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample=self._display_states.get((p.source,pair is not None),(default,False,0.,1.,SeismicDisplay(),None))
                 self.set_palette(name,inv)
                 if p.modality is Modality.SEISMICS:
