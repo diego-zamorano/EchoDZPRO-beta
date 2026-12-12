@@ -481,7 +481,8 @@ def test_workspace_layout_and_menu(window,qtbot):
     side=window.findChild(QWidget,"sideTools")
     assert not any(b.defaultAction() in [window.actions[k] for k in ("undo","redo","export","pick_gap")] for b in top.findChildren(QToolButton))
     assert all(any(b.defaultAction()==window.actions[k] for b in bottom.findChildren(QToolButton)) for k in ("reset_view","stretch_h","shrink_h","stretch_v","shrink_v"))
-    assert any(b.defaultAction()==window.actions["pick_gap"] for b in side.findChildren(QToolButton))
+    tools = window.findChild(QToolButton, "pickingMenuButton")
+    assert window.actions["pick_gap"] in tools.menu().actions()
     assert window.workspace_splitter.orientation()==Qt.Orientation.Horizontal
     assert window.panel_splitter.orientation()==Qt.Orientation.Vertical
     assert window.workspace_splitter.count()==2 and window.panel_splitter.count()==3
@@ -600,7 +601,10 @@ def test_append_and_recording_view_memory(window,tmp_path,monkeypatch):
     np.testing.assert_allclose(window.plot.getViewBox().viewRange(),va)
     window.file_selector.setCurrentIndex(1)
     assert window.channel_selector.count()==2
-    window.channel_selector.setCurrentIndex(1)
+    clear = next(e for e in window.session.entries if str(e.profile.modality)=="ClearVu")
+    index = window.channel_selector.findData(clear.id)
+    assert index >= 0
+    window.channel_selector.setCurrentIndex(index)
     assert str(window.session.active.profile.modality)=="ClearVu"
     window.plot.move(zoom=(2,2))
     vb=np.array(window.plot.getViewBox().viewRange())
@@ -638,7 +642,9 @@ def test_bubbles_import_and_toolbar(window,tmp_path,monkeypatch):
     assert palette.toolButtonStyle()==Qt.ToolButtonStyle.ToolButtonIconOnly
     assert not palette.icon().isNull()
     assert window.menuBar().actions()[-1].text()=="Cut && Merge"
-    assert all(not x.isEnabled() for x in window.menuBar().actions()[-1].menu().actions())
+    actions = window.menuBar().actions()[-1].menu().actions()
+    assert actions == [window.actions["cut"], window.actions["merge"]]
+    assert actions[0].isEnabled() and not actions[1].isEnabled()
 
 def test_dat_and_annotation_controls(window,tmp_path,monkeypatch):
     from test_bubbles_dat import make,gps

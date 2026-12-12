@@ -81,7 +81,7 @@ def test_splash_asset_and_metadata():
     with Image.open(root/"echodzpro/ui/sonar_symbol.png") as im:
         assert im.mode=="RGBA" and im.width>70 and im.height>60
         assert np.asarray(im)[...,3].max()>200
-    source=(root/"echodzpro/ui/splash.py").read_text()
+    source=(root/"echodzpro/ui/splash.py").read_text(encoding="utf-8")
     assert "Diego Zamorano and Andrés Rivera" in source
     assert "University of Chile · 2026" in source and "__version__" in source
     assert "sonar_symbol.png" in (root/"Build_Windows.bat").read_text()

@@ -217,6 +217,8 @@ class MainWindow(QMainWindow):
         # Measurement tools live only in the left sidebar.
         settings = self.menuBar().addMenu("&Settings")
         cut_merge=self.menuBar().addMenu("Cut && Merge")
+        # Keep the QAction wrappers alive for the lifetime of their menus (PySide6).
+        self._menu_actions = self.menuBar().actions()
         toolbar = panel.findChild(QWidget,"mainTools").layout()
         pickbar = panel.findChild(QWidget,"pickingTools").layout()
         sidebar = panel.findChild(QWidget,"sideTools").layout()

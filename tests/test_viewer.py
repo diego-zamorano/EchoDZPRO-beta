@@ -104,3 +104,14 @@ def test_bad_navigation(zoom):
 @pytest.mark.parametrize("d,expected",[(np.array([np.nan]),(0.,1.)),(np.array([0.,0.]),(-.5,.5)),(np.array([-5.,2.,np.nan]),(-5.,2.))])
 def test_levels(d,expected):
     assert levels(d)==expected
+
+@pytest.mark.parametrize("traces", [2037, 2048, 2053])
+def test_overview_never_pads_short_profiles(traces):
+    p = profile(shape=(8, traces))
+    frame = render_frame(p, geometry(p))
+    assert frame.data.shape == (8, min(2048, traces))
+    if traces <= 2048:
+        np.testing.assert_array_equal(frame.data, p.amplitudes)
+    else:
+        assert frame.reduced
+        assert np.all(np.diff(frame.trace_indices) > 0)

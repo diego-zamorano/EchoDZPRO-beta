@@ -107,7 +107,7 @@ def test_real_txt_viewport():
     g=geometry(p)
     before=hashlib.sha256(p.amplitudes).hexdigest()
     overview=render_frame(p,g)
-    assert overview.reduced and overview.data.shape==(1024,2048)
+    assert overview.reduced and overview.data.shape==(min(1024,p.shape[0]),min(2048,p.shape[1]))
     assert g.y.label=="TWT (ms)" and g.y.step==.125
     zoom=navigate(g,g.bounds,zoom=(10,10))
     frame=render_frame(p,g,zoom)

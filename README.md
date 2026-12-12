@@ -1,4 +1,6 @@
-# EchoDZPRO v0.28 — Seismic gains
+# EchoDZPRO v0.29 - Stability audit (in progress)
+
+## v0.28 — Seismic gains
 
 Layers > + > Gain: AGC-Gain, Energy decay (exponential), Gain function (power), Trace normalize and X-distance decay(db), matching the implemented SonarDZPRO catalog. Original scalar Gain/Offset remain available. Gain stages operate on calibrated seismic traces, with native distance or valid metric GPS distances required for horizontal gain. Full-profile reference distance is used in every viewport block; filtered Cut uses the parent distance before subsetting, while original-sample Cut retains the recipe and reanchors it to the cut profile. Parameters are remembered in the current session. Paste filters from appends portable recipes from another seismic profile, validating the destination before commit. Project persistence, layer visibility/lock/reorder and History remain unchanged. No additional dependencies or tools beyond the audited catalog. See `docs/validacion_v0_28.md`.
 
