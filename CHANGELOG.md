@@ -1,3 +1,7 @@
+# EchoDZPRO v0.29.1
+
+Projected BIN trace CSV with explicit horizontal CRS and validated one-based sequence. Avoid implicit scalar conversion for single-point map tracks. Add opt-in real project, picking and channel regression tests.
+
 # EchoDZPRO v0.29 - Seismics and RSD audit candidate
 
 Retain Qt menu actions for the lifetime of the window. Test channel restoration by entry ID, current Picking and Cut/Merge controls, UTF-8 credits and bounded trace sampling. See docs/validacion_v0_29.md for scope and open checks.

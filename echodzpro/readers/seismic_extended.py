@@ -104,10 +104,42 @@ def _restore(m):
     axes=[Axis(a["kind"],np.asarray(a["values"],dtype=float),a["unit"],a["reference"]) for a in m["axes"]]
     return c,axes
 
+def _projected_bin_csv(path, nt, crs, token):
+    """Explicit headerless Easting, Northing, elevation (m), one-based trace."""
+    from pyproj import CRS
+    from pyproj.exceptions import CRSError
+    try:
+        projection = CRS.from_user_input(crs)
+    except (CRSError, ValueError) as exc:
+        raise InvalidRecording("Invalid projected CRS.") from exc
+    if not projection.is_projected or any(
+        axis.unit_name not in ("metre", "meter") for axis in projection.axis_info[:2]
+    ):
+        raise InvalidRecording("BIN coordinates require a projected CRS in metres.")
+    xyz = np.empty((nt, 3), dtype=float)
+    count = 0
+    with Path(path).open(encoding="utf-8-sig") as stream:
+        for count, line in enumerate(stream, 1):
+            token.check()
+            fields = line.strip().split(",")
+            if count > nt or len(fields) != 4 or fields[3].strip() != str(count):
+                raise InvalidRecording(f"Expected E,N,Z,trace with sequential IDs from 1 at row {count}.")
+            try:
+                xyz[count-1] = fields[:3]
+            except ValueError as exc:
+                raise InvalidRecording(f"Invalid numeric field at row {count}.") from exc
+    if count != nt or not np.isfinite(xyz).all():
+        raise InvalidRecording("Expected one finite E,N,Z row per BIN trace.")
+    return NativeCoordinates(xyz[:,0], xyz[:,1], x_unit="m", y_unit="m",
+                             z=xyz[:,2], z_unit="m", crs=projection.to_string())
+
+
 def _gps(path,nt,coords,axes,csv_path,crs,token,dat_metadata):
     if dat_metadata is not None:return _restore(dat_metadata)
     if csv_path is None and (coords is None or coords.crs is None):
         csv_path=sibling(path,".csv")
+    if csv_path and crs and Path(path).suffix.lower() == ".bin":
+        return _projected_bin_csv(csv_path, nt, crs, token), axes
     if csv_path:
         rows=np.asarray(read_csv(csv_path,nt,token),dtype=float)
         z=rows[:,2];utc=rows[:,3]

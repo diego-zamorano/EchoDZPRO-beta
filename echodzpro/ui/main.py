@@ -780,6 +780,14 @@ class MainWindow(QMainWindow):
                             csv_path,_=QFileDialog.getOpenFileName(self,"Trace-matched GPS CSV",str(source.parent),"CSV (*.csv *.CSV)")
                             if not csv_path:return
                     opt["csv_path"]=str(csv_path) if csv_path else None
+                    if ext == ".bin" and csv_path:
+                        crs, ok = QInputDialog.getText(
+                            self, "BIN coordinates",
+                            "For headerless Easting, Northing, elevation (m), trace (1-based), "
+                            "enter the projected CRS (e.g. EPSG:32718). "
+                            "Leave blank for a geographic CSV with named columns.")
+                        if not ok:return
+                        opt["crs"] = crs.strip() or None
                     if (reflex or ext in (".sgy",".segy")) and not csv_path:
                         crs,ok=QInputDialog.getText(self,"Embedded coordinates",f"{source.name}: enter known CRS (e.g. EPSG:32718), or leave empty to retain native coordinates without geographic assignment.")
                         if not ok:return

@@ -768,3 +768,27 @@ def test_seismic_gain_panel(window):
     np.testing.assert_allclose(frame.data,expected)
     window.actions["undo"].trigger()
     np.testing.assert_allclose(window.plot.frame.data,before)
+
+
+def test_bin_utm_dialog_and_cancel(window, tmp_path, monkeypatch):
+    import numpy as np
+    from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+    path = tmp_path / "line.bin"
+    path.write_bytes(np.arange(120, dtype="<f4").tobytes())
+    csv = tmp_path / "line_UTM.csv"
+    csv.write_text("".join(f"{632834+i},4369527,183,{i+1}\n" for i in range(10)))
+    window.track_plot.set_provider("none")
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([str(path)], ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(csv), ""))
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *a: (12, True))
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a: (8000., True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a: ("", False))
+    window.open_rsd()
+    assert not window.session.entries
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a: ("EPSG:32718", True))
+    window.open_rsd()
+    p = window.session.active.profile
+    assert p.shape == (12, 10)
+    assert p.coordinates.crs == "EPSG:32718"
+    np.testing.assert_array_equal(p.coordinates.x, 632834 + np.arange(10))

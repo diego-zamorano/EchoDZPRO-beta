@@ -22,7 +22,11 @@ def projected_track(track,profile,project):
         return None
     valid=np.isfinite(track.x)&np.isfinite(track.y)
     if not valid.any():return None
-    lon,lat=Transformer.from_crs(source,4326,always_xy=True,allow_ballpark=False).transform(track.x[valid],track.y[valid],errcheck=True)
+    tx, ty = track.x[valid], track.y[valid]
+    if tx.size == 1:
+        # pyproj's scalar fast path must not cast a one-element ndarray.
+        tx, ty = tx.item(), ty.item()
+    lon,lat=Transformer.from_crs(source,4326,always_xy=True,allow_ballpark=False).transform(tx,ty,errcheck=True)
     if not np.isfinite(lon).all() or not np.isfinite(lat).all() or np.any(abs(np.asarray(lat))>MAX_LAT) or np.any(abs(np.asarray(lon))>180):
         return None
     x=np.full(track.x.shape,np.nan);y=x.copy()

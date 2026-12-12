@@ -99,3 +99,36 @@ def test_projected_reflex_basemap(tmp_path):
     out=projected_track(native_track(a),a,result.project)
     assert out is not None and out.reference=="EPSG:3857"
     assert a.coordinates.x[0]==630000
+
+def test_bin_projected_roundtrip(tmp_path):
+    p = tmp_path / "section.bin"
+    p.write_bytes(np.arange(8, dtype="<f4").tobytes())
+    csv = tmp_path / "section_UTM.csv"
+    csv.write_text("632834.11,4369527.68,183.09,1\n632834.11,4369527.68,183.09,2\n")
+    opts = dict(samples_per_trace=4, sample_rate_hz=8000, csv_path=csv, crs="EPSG:32718")
+    project = import_recording(p, dat_options=opts).project
+    out = tmp_path / "profile.echo"
+    save_project(project, out)
+    csv.unlink()
+    restored = reopen_rsd(out, mixed=True).project.entries[0].profile
+    c = restored.coordinates
+    assert (c.crs, c.x_unit, c.y_unit, c.z_unit) == ("EPSG:32718","m","m","m")
+    np.testing.assert_array_equal(c.x, [632834.11]*2)
+    np.testing.assert_array_equal(c.y, [4369527.68]*2)
+    np.testing.assert_array_equal(c.z, [183.09]*2)
+    np.testing.assert_array_equal(restored.record_ids, [1,2])
+    np.testing.assert_array_equal(restored.amplitudes, np.arange(8).reshape(2,4).T)
+
+
+@pytest.mark.parametrize("rows,crs", [
+    ("1,2,3,1", "EPSG:4326"), ("1,2,3,1", "EPSG:2263"),
+    ("1,2,3,2", "EPSG:32718"), ("1,2,nan,1", "EPSG:32718"),
+    ("1,2,3,1\n2,3,4,2", "EPSG:32718"), ("", "EPSG:32718"),
+    ("1,2,3,1", None), ("1,2,3,1,5", "EPSG:32718")])
+def test_bin_invalid_coordinates(tmp_path, rows, crs):
+    p = tmp_path / "section.bin"
+    p.write_bytes(np.arange(4, dtype="<f4").tobytes())
+    csv = p.with_suffix(".csv")
+    csv.write_text(rows)
+    with pytest.raises(InvalidRecording):
+        read_extended(p, samples_per_trace=4, sample_rate_hz=8000, csv_path=csv, crs=crs)
