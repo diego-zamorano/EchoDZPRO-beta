@@ -1,3 +1,7 @@
+# EchoDZPRO v0.40 - Exportaciones SEG-Y y GIS
+
+Exporta SEG-Y original o filtrado, PNG de la grilla nativa e interpretaciones CSV, MAT, SHP y KMZ. Ver limitaciones en docs/validacion_v0_40.md.
+
 # EchoDZPRO v0.39 - Auditoria de interpretacion y filtros
 
 Flujos de interpretacion sobre TXT y RSD, Top Mute por destino y deteccion de perdidas por RMS. Integra las paletas y el mapa de v0.37.1.

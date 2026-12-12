@@ -1089,3 +1089,16 @@ def test_top_mute_frozen_undo(window,qtbot,monkeypatch):
     np.testing.assert_equal(window.plot.frame.data[:,9:],original[:,9:])
     window.actions["undo"].trigger()
     np.testing.assert_equal(window.plot.frame.data,original)
+
+
+def test_seismic_export_dialog(window,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog,QFileDialog,QMessageBox
+    window.open_demo()
+    window.profiles.setCurrentRow(4)
+    dest=tmp_path/"section.png"
+    errors=[]
+    monkeypatch.setattr(QInputDialog,"getItem",lambda *a:(a[3][0],True))
+    monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a:(str(dest),""))
+    monkeypatch.setattr(QMessageBox,"warning",lambda *a:errors.append(a[-1]))
+    window.actions["export"].trigger()
+    assert not errors and dest.exists(),errors

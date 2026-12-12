@@ -1,0 +1,187 @@
+"""Native seismic images and explicit, trace-keyed interpretation products."""
+import csv
+import io
+import json
+from pathlib import Path
+import tempfile
+import zipfile
+from xml.etree import ElementTree as ET
+
+import numpy as np
+from .domain import Modality, AxisKind
+from .exports import _atomic, _source, _xy, _kml, _tag, metadata, rgba
+from .readers.io import CancellationToken
+from .segy_export import blocks,sampling
+
+
+def section_png(p,path,*,palette,levels,inverse=False,reverse=False,stack=None,token=None,progress=None):
+    """One pixel per native sample. No dependence on the active viewport."""
+    from PIL import Image,PngImagePlugin
+    token=token or CancellationToken()
+    origin,dt=sampling(p)
+    ns,nt=p.shape
+    if Path(path).suffix.lower()!=".png":raise ValueError("Use .png.")
+    info=metadata(p,product="Native seismic section",filtered=stack is not None,
+                  x="trace position (0-based)",y="TWT (ms)",t0_ms=origin,dt_us=dt,
+                  records=p.record_ids.tolist(),palette=palette,levels=list(map(float,levels)),
+                  inverse=bool(inverse),reverse_polarity=bool(reverse),nodata="transparent",
+                  filters=[] if stack is None else [str(l.operation) for l in stack.layers if l.visible])
+    def write(q):
+        import mmap
+        with tempfile.TemporaryFile(dir=q.parent) as temp:
+            temp.truncate(ns*nt*4)
+            with mmap.mmap(temp.fileno(),ns*nt*4) as mapping:
+                pixels=np.ndarray((ns,nt,4),np.uint8,buffer=mapping)
+                for start,y in blocks(p,stack,token):
+                    pixels[:,start:start+y.shape[1]]=rgba(-y if reverse else y,palette,levels,inverse=inverse)
+                    if progress:progress(start+y.shape[1],nt)
+                token.check()
+                fields=PngImagePlugin.PngInfo()
+                fields.add_text("EchoDZPRO",json.dumps(info,allow_nan=False))
+                with Image.fromarray(pixels) as image:
+                    image.save(q,format="PNG",pnginfo=fields)
+                del pixels
+    return _atomic(path,write,token)
+
+
+FIELDS=("record_id","kind","label","value","unit","provenance","error","x","y","x_unit",
+        "y_unit","source","stream","source_crs","crs_origin","group","vertex")
+
+
+def interpretation_rows(p,catalog,marks,source_crs,origin,token,pair=None,*,geographic=False):
+    from .ui.viewer import geometry
+    from .ui.map_model import trace_at_cursor
+    from .waypoints import bottom_position
+    from pyproj import Transformer
+    from .ui.qt_annotations import native_ground
+    from types import SimpleNamespace
+    g=pair.geometry if pair is not None else geometry(p)
+    cache={}
+    def location(profile,j):
+        if profile.coordinates is None:return None,None,"","",""
+        if profile not in cache:
+            c=profile.coordinates
+            crs=_source(profile,source_crs)[0].to_string() if source_crs or c.crs else ""
+            cache[profile]=(_xy(profile,"EPSG:4326",source_crs)[:2]+("deg","deg","EPSG:4326")
+                            if geographic else (c.x,c.y,c.x_unit,c.y_unit,crs))
+        x,y,xu,yu,crs=cache[profile]
+        if not profile.coordinates.horizontal_valid[j]:return None,None,xu,yu,crs
+        return float(x[j]),float(y[j]),xu,yu,crs
+    def row(profile,j,kind,label,value,unit,prov="",error=None,group=0,vertex=0,position=None):
+        token.check()
+        x,y,xu,yu,crs=location(profile,j) if position is None else position
+        return (int(profile.record_ids[j]),kind,label,value,unit,prov,error,x,y,xu,yu,
+                profile.source.sha256,profile.source.stream,crs,origin or "",group,vertex)
+    if catalog is not None:
+        for h in catalog.horizons:
+            values,prov,errors=catalog.project(h.id,p)
+            for j,v in enumerate(values):
+                good=np.isfinite(v)
+                yield row(p,j,"horizon",f"P{h.id} {h.name}",float(v) if good else None,
+                          catalog.unit,str(prov[j]) if good else "",
+                          float(errors[j]) if np.isfinite(errors[j]) else None,h.id)
+    if p.ping_depth is not None:
+        for j,value in enumerate(p.ping_depth.bottom):
+            yield row(p,j,"bottom","Recorded bottom",float(value) if np.isfinite(value) else None,"m","instrument")
+    for group,mark in enumerate(marks,1):
+        for vertex,point in enumerate(mark.points,1):
+            ref=trace_at_cursor(g,*point,pair,p)
+            if ref is None:raise ValueError("Annotation outside the native trace range.")
+            profile,j=ref
+            if pair is not None and profile is not p:continue
+            position=None
+            if mark.kind=="ground":
+                sample=native_ground(SimpleNamespace(pair=pair,display_geometry=g),profile,j,point)
+                lon,lat=bottom_position(profile,j,sample,source_crs)
+                crs="EPSG:4326" if geographic else source_crs
+                x,y=Transformer.from_crs(4326,crs,always_xy=True).transform(lon,lat,errcheck=True)
+                position=x,y,"deg","deg",crs
+            axis=g.x if g.side else g.y
+            unit=axis.label.rsplit("(",1)[-1].rstrip(")") if "(" in axis.label else "index"
+            value=float(point[0] if g.side else point[1])
+            yield row(profile,j,mark.kind,mark.label,value,unit,
+                      "flat bed estimate" if position else "display",group=group,vertex=vertex,position=position)
+
+
+def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=None,
+                          crs_origin=None,token=None):
+    token=token or CancellationToken()
+    suffix=Path(path).suffix.lower()
+    if suffix not in (".zip",".kmz",".csv",".mat"):raise ValueError("Unknown interpretation format.")
+    c=p.coordinates
+    crs=None
+    if c and (source_crs or c.crs):
+        crs,how=_source(p,source_crs)
+        crs_origin=crs_origin or how
+        source_crs=crs.to_string()
+    if suffix in (".zip",".kmz") and crs is None:
+        raise ValueError("Geographic products require a verified CRS.")
+    info=metadata(p,product="Interpretation",source_crs=source_crs,crs_origin=crs_origin,
+                  output_crs="EPSG:4326" if suffix==".kmz" else source_crs,
+                  missing="Blank CSV fields or NaN. GIS omits points without locations or picks.",
+                  vertical="Depth relative to acoustic origin. TWT in ms. SideVu signed slant range.")
+    def rows():
+        yield from interpretation_rows(p,catalog,marks,source_crs,crs_origin,token,pair,
+                                       geographic=suffix==".kmz")
+    def write(q):
+        count=0
+        if suffix==".csv":
+            with q.open("w",encoding="utf-8-sig",newline="") as f:
+                writer=csv.writer(f)
+                writer.writerow(FIELDS)
+                for r in rows():
+                    writer.writerow(r)
+                    count+=1
+        elif suffix==".mat":
+            from scipy.io import savemat
+            columns={k:[] for k in FIELDS}
+            for r in rows():
+                for k,v in zip(FIELDS,r):columns[k].append(v if v is not None else np.nan)
+                count+=1
+            content={k:np.asarray(v,dtype=object if v and isinstance(v[0],str) else None)
+                     for k,v in columns.items()}
+            savemat(str(q),{"interpretation":content,"metadata_json":json.dumps(info)},
+                    appendmat=False,oned_as="column",do_compression=True)
+        else:
+            import shapefile
+            if suffix==".zip":
+                buffers=[io.BytesIO() for _ in range(3)]
+                wr=shapefile.Writer(shp=buffers[0],shx=buffers[1],dbf=buffers[2],
+                                    shapeType=shapefile.POINT,encoding="utf-8")
+                for key in ("record_id","kind","label","unit","provenance","stream"):
+                    wr.field(key,"C",size=254 if key=="label" else 65)
+                for key in ("value","error"):wr.field(key,"F",size=24,decimal=10)
+                for key in ("group","vertex"):wr.field(key,"N",size=10)
+            else:
+                root,doc=_kml()
+            omitted=0
+            for r in rows():
+                if r[3] is None or r[7] is None:
+                    omitted+=1
+                    continue
+                if suffix==".zip":
+                    if len(r[2].encode("utf8"))>254:raise ValueError("Label too long for DBF. Use CSV or MAT.")
+                    wr.point(r[7],r[8])
+                    wr.record(str(r[0]),r[1],r[2],r[4],r[5],r[12],r[3],r[6],r[15],r[16])
+                else:
+                    pm=_tag(doc,"Placemark")
+                    _tag(pm,"name",r[2])
+                    extra=_tag(pm,"ExtendedData")
+                    for k,v in zip(FIELDS,r):
+                        if v is not None:
+                            item=_tag(extra,"Data")
+                            item.set("name",k)
+                            _tag(item,"value",v)
+                    _tag(_tag(pm,"Point"),"coordinates",f"{r[7]:.12f},{r[8]:.12f}")
+                count+=1
+            info.update(exported=count,omitted=omitted)
+            with zipfile.ZipFile(q,"w",zipfile.ZIP_DEFLATED) as z:
+                if suffix==".zip":
+                    wr.close()
+                    for ext,b in zip(("shp","shx","dbf"),buffers):z.writestr("points."+ext,b.getvalue())
+                    z.writestr("points.cpg","UTF-8")
+                    z.writestr("points.prj",crs.to_wkt(version="WKT1_ESRI"))
+                else:z.writestr("doc.kml",ET.tostring(root,encoding="utf-8",xml_declaration=True))
+                z.writestr("metadata.json",json.dumps(info))
+        if not count:raise ValueError("No exportable observations in this view.")
+    return _atomic(path,write,token)

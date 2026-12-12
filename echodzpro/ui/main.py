@@ -1011,7 +1011,7 @@ class MainWindow(QMainWindow):
         self.actions["measure_clear"].setEnabled(p is not None)
         for key in ("brush","annotation_erase","poi","waypoint","capture"):self.actions[key].setEnabled(p is not None)
         for key in ("save_picking","load_picking"):self.actions[key].setEnabled(active is not None and active.catalog is not None)
-        self.actions["export"].setEnabled(p is not None and str(p.modality)!="Seismics")
+        self.actions["export"].setEnabled(p is not None)
         project=self.session.project
         self.actions["settings"].setEnabled(project is not None and project.has_rsd)
         from echodzpro.rsd_crs import effective_rsd_crs

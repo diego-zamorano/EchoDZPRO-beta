@@ -1,2 +1,2 @@
 """EchoDZPRO — RSD and Seismics."""
-__version__ = "0.39"
+__version__ = "0.40"

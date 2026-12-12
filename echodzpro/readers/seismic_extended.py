@@ -185,6 +185,18 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
         start=0;head=158;stream="reflex:raw" if ext==".dat" else "reflex:processed";ref=f"ReflexW {stream}; companion SHA256={info['header_sha']}";unit="m" if info["dist"]=="meter" else "unknown"
     if not math.isfinite(dt) or dt<=0:raise InvalidRecording("Invalid sample interval.")
     _budget(ns,nt,dtype,max_profile_bytes)
+    extension=None
+    valid=None
+    records=np.arange(1,nt+1,dtype=np.int64)
+    amplitude_unit="imported native amplitudes"
+    if stream=="segy:section":
+        from echodzpro.segy_export import read_extension
+        extension=read_extension(src,start,ns,nt,dt,token)
+        if extension is not None:
+            product,valid=extension
+            traces=hashlib.sha256()
+            records=product["records"]
+            amplitude_unit=product["amplitude_unit"]
     raw=np.empty((ns,nt),dtype=np.dtype(dtype).newbyteorder("="),order="F")
     xyz=np.full((nt,3),np.nan); units=set()
     digest=hashlib.sha256()
@@ -203,6 +215,9 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
             b=f.read(nbytes)
             if len(h)!=head or len(b)!=nbytes:raise InvalidRecording(f"Truncated trace {j+1}.")
             digest.update(h);digest.update(b)
+            if extension is not None:
+                traces.update(h)
+                traces.update(b)
             if stream=="segy:section":
                 tr_ns,tr_dt=struct.unpack_from(en+"HH",h,114)
                 delay=struct.unpack_from(en+"h",h,108)[0]
@@ -240,13 +255,24 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
         from echodzpro.projects.merge import read_archive
         archive=read_archive(path,digest.hexdigest())
         if archive is not None:dat_metadata=archive["metadata"]
+    if extension is not None:
+        if traces.hexdigest()!=product.get("trace_sha256") or t0!=product.get("delay_ms"):
+            raise InvalidRecording("EchoDZPRO trace integrity mismatch.")
+        if dat_metadata is None and csv_path is None:
+            dat_metadata=dict(product["geometry"],ns=ns,dt=dt,reference=ref)
+            if crs and dat_metadata.get("coordinates") is not None:
+                from pyproj import CRS
+                saved=dat_metadata["coordinates"].get("crs")
+                if saved and not CRS.from_user_input(saved).equals(CRS.from_user_input(crs)):
+                    raise InvalidRecording("Conflicting SEG-Y CRS.")
+                dat_metadata["coordinates"]["crs"]=crs
     coords,axes=_gps(path,nt,coords,[],csv_path,crs,token,dat_metadata)
     if dat_metadata is not None and (dat_metadata["ns"]!=ns or not math.isclose(dat_metadata["dt"],dt,rel_tol=1e-12) or dat_metadata["reference"]!=ref):raise InvalidRecording("Saved seismic geometry/header differs from source.")
     sha=digest.hexdigest()
     if src.sha256(token=token)!=sha:raise SourceChanged("Seismic source changed during import.")
     if stream.startswith("reflex:") and reflex_info(path)["header_sha"]!=info["header_sha"]:raise SourceChanged("ReflexW companion changed during import.")
-    p=Profile(source=SourceIdentity(sha,stream),modality="Seismics",amplitudes=raw,record_ids=np.arange(1,nt+1,dtype=np.int64),
-              amplitude_unit="imported native amplitudes",sample_axes=[Axis("two_way_time",float(t0)+np.arange(ns,dtype=float)*dt,"ms",ref)],trace_axes=axes,coordinates=coords)
+    p=Profile(source=SourceIdentity(sha,stream),modality="Seismics",amplitudes=raw,record_ids=records,valid_mask=valid,
+              amplitude_unit=amplitude_unit,sample_axes=[Axis("two_way_time",float(t0)+np.arange(ns,dtype=float)*dt,"ms",ref)],trace_axes=axes,coordinates=coords)
     if progress:progress("Decoded "+stream,nt,nt)
     token.check()
     return p
