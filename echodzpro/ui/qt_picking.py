@@ -49,6 +49,8 @@ class BottomDialog(QDialog):
 class PickingTool:
     def __init__(self,plot):
         self.plot=plot; self.mode=None; self.context=None; self.anchors=[]; self.pending=None
+        self.anchor_history = {"undo": [], "redo": []}
+        self.history_changed = None
         self.config=Detection(); self.seismic_config=SeismicDetection()
         self.read_context=None; self.commit=None; self.notice=None
         self.curves={}
@@ -66,7 +68,12 @@ class PickingTool:
         was=self.mode is not None
         self.mode=None; self.context=None; self.anchors=[]; self.pending=None
         self.preview.hide(); self.markers.hide()
-        if was:self.plot.unsetCursor()
+        for stack in self.anchor_history.values():
+            stack.clear()
+        if was:
+            self.plot.unsetCursor()
+            if self.history_changed:
+                self.history_changed()
 
     def refresh(self,catalog):
         current=self.read_context() if self.read_context else None
@@ -143,8 +150,44 @@ class PickingTool:
             if v is None:raise ValueError("Select a valid native sample.")
             j,i=v[:2]
             # New click on the same ping replaces its previous anchor.
-            self.anchors=[a for a in self.anchors if a[0]!=j]+[(j,i)]
-            self.anchors.sort()
+            updated = sorted([a for a in self.anchors if a[0]!=j]+[(j,i)])
+            if updated == self.anchors:
+                return
+            self._remember("undo")
+            self.anchor_history["redo"].clear()
+            self.anchors = updated
+            self._redraw_anchors()
+        except (ValueError,TypeError,IndexError,RuntimeError) as e:
+            self.say(str(e))
+
+    def _remember(self, op):
+        stack = self.anchor_history[op]
+        stack.append(tuple(self.anchors))
+        del stack[:-100]
+
+    def anchor_step(self, op):
+        if self.mode not in ("manual", "smart") or not any(self.anchor_history.values()):
+            return False
+        if self.read_context() != self.context:
+            self.clear()
+            return True
+        if self.anchor_history[op]:
+            self._remember("redo" if op == "undo" else "undo")
+            self.anchors = list(self.anchor_history[op].pop())
+            self._redraw_anchors()
+        return True
+
+    def _redraw_anchors(self):
+        if self.history_changed:
+            self.history_changed()
+        p = self.plot.profile
+        if not self.anchors:
+            self.pending = None
+            self.preview.hide()
+            self.markers.hide()
+            self.say("No anchors. Click to start or redo to restore.")
+            return
+        try:
             self.pending=None;self.preview.hide()
             points=tuple(native_pick(p,*a) for a in self.anchors)
             self.markers.setData(*self._xy(points));self.markers.show()
@@ -156,8 +199,8 @@ class PickingTool:
                 self.preview.setData(*self._xy(self.pending));self.preview.show()
                 n=sum(v is not None for _,v in self.pending)
                 self.say(f"{len(self.anchors)} anchors | {n}/{len(self.pending)} supported picks. Enter applies; Esc discards.")
-        except (ValueError,TypeError,IndexError,RuntimeError) as e:
-            self.say(str(e))
+        except (ValueError, TypeError, IndexError, RuntimeError) as exc:
+            self.say(str(exc))
 
     def _commit(self,updates,label,repeat=False):
         mode=self.mode; expected=self.context

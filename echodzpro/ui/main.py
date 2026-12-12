@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.value_notice,1)
         self.plot.value_notice=self.value_notice
         self.plot.measure_notice=lambda text:self.statusBar().showMessage(text)
+        self.plot.picking_tool.history_changed = self._refresh_undo
         self.plot.picking_tool.read_context=self._picking_context
         self.plot.picking_tool.commit=self._commit_picks
         self.plot.picking_tool.notice=lambda text:self.statusBar().showMessage(text)
@@ -340,7 +341,15 @@ class MainWindow(QMainWindow):
                 self.history_list.addItem(item)
             self.history_list.setCurrentRow(self.history.cursor-1)
 
+    def _refresh_undo(self):
+        draft = self.plot.picking_tool.anchor_history
+        for op in ("undo", "redo"):
+            enabled = bool(draft[op]) if any(draft.values()) else getattr(self.history, "can_" + op)
+            self.actions[op].setEnabled(enabled)
+
     def _history_step(self,op):
+        if self.plot.picking_tool.anchor_step(op):
+            return
         try:
             if getattr(self.history,op)():
                 self._dirty=True
@@ -971,8 +980,7 @@ class MainWindow(QMainWindow):
         self.actions["open_rsd"].setText("Add Files..." if self.session.entries and not self.session.demo else "Open File...")
         for key in ("add","delete","reset_view"):
             self.actions[key].setEnabled(getattr(c,key))
-        self.actions["undo"].setEnabled(self.history.can_undo)
-        self.actions["redo"].setEnabled(self.history.can_redo)
+        self._refresh_undo()
         for key in ("rename","color","visibility","lock"):
             self.actions[key].setEnabled(c.properties)
         for key in ("stretch_h","shrink_h","stretch_v","shrink_v"):
@@ -1129,6 +1137,8 @@ class MainWindow(QMainWindow):
         e=self.session.active
         if e is None or e.catalog is None:return
         filters="EchoDZPRO picking (*.epick)" + (";;SonarDZPRO seismic MAT (*.mat)" if str(e.profile.modality)=="Seismics" else "")
+        filters = filters.replace("EchoDZPRO picking (*.epick)",
+                                  "All horizons (*.epick);;Active horizon (*.epick)")
         path,chosen=QFileDialog.getSaveFileName(self,"Save Picking","",filters)
         if not path:return
         try:
@@ -1139,7 +1149,8 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("MAT exported: active horizon only.")
             else:
                 if not path.lower().endswith(".epick"):path+=".epick"
-                save_picking(e.catalog,path)
+                single = chosen.startswith("Active horizon")
+                save_picking(e.catalog, path, horizon_id=self.session.selected_horizon.id if single else None)
         except Exception as exc:QMessageBox.warning(self,"Save Picking",str(exc))
 
     def load_picking(self):
@@ -1156,10 +1167,11 @@ class MainWindow(QMainWindow):
                 if QMessageBox.question(self,"Legacy picking","Import into the active horizon? Legacy MAT has no source hash; verify the acquisition.")!=QMessageBox.StandardButton.Yes:return
                 loaded=load_mat(before,self.session.selected_horizon.id,e.path,path)
             else:
-                loaded=load_picking(e.profile,path)
+                loaded=load_picking(e.profile,path,current=before)
             hist=self.session.project.history()
             after=hist.apply("Load Picking",lambda c:loaded._copy(next_id=max(c.next_id,loaded.next_id)))
             self._record_change("Load Picking",hist,before,after,picking=True)
+            self.session.select_horizon(after.active_id)
             self._dirty=True;self.refresh()
         except Exception as exc:QMessageBox.warning(self,"Load Picking",str(exc))
 

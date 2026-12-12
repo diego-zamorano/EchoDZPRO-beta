@@ -162,3 +162,35 @@ def test_large_batch():
     v,_,_=d.project(2)
     assert np.all(v[::2]==4.5) and np.isnan(v[1::2]).all()
     assert not c.get(2).picks and d.profile is p
+
+@pytest.mark.parametrize("mode", ["Seismics", "Traditional", "ClearVu"])
+def test_single_horizon_append(mode,tmp_path):
+    from echodzpro.picking.files import save_picking,load_picking
+    p=profile(mode)
+    base=PickingCatalog(p)
+    c=base.add("Layer B").edit(2,[(p.key_at(2),Pick(1.5,Provenance.MANUAL))])
+    c=c.properties(2,color="#ff0011",locked=True,visible=False)
+    path=tmp_path/"single.epick"
+    save_picking(c,path,horizon_id=2)
+    result=load_picking(p,path,current=c)
+    assert result.horizons[:2]==c.horizons
+    assert result.active_id==3 and result.next_id==4
+    h=result.get(3)
+    assert h.picks==c.get(2).picks and h.locked and not h.visible
+    assert h.name=="Layer B" and h.color=="#ff0011"
+    with pytest.raises(ValueError):
+        load_picking(profile(mode,record_ids=[9,12,44,71]),path)
+
+
+def test_single_bottom_protection(tmp_path):
+    from echodzpro.picking.files import save_picking,load_picking
+    p=profile("Traditional")
+    base=PickingCatalog(p)
+    c=base.edit_bottom([(p.key_at(1),Pick(1.,Provenance.MANUAL))])
+    path=tmp_path/"bottom.epick"
+    save_picking(c,path,horizon_id=1)
+    restored=load_picking(p,path,current=base.add())
+    assert restored.get(1)==c.get(1) and restored.get(1).protected
+    for dest in (c,base.properties(1,locked=True)):
+        with pytest.raises(ValueError):
+            load_picking(p,path,current=dest)

@@ -860,3 +860,55 @@ def test_txt_wgs84_maps(window, tmp_path, monkeypatch, qtbot):
     big.map.txt_button.click()
     assert not track.projected and not big.map.projected
     assert not track.tiles.items and not track.tiles.enabled
+
+@pytest.mark.parametrize("mode", ["manual", "smart"])
+@pytest.mark.parametrize("channel", [0, 4])
+def test_anchor_history_separate_from_project(window, qtbot, mode, channel):
+    window.open_demo()
+    window.channel_selector.setCurrentIndex(channel)
+    window.actions["add"].trigger()
+    entry = window.session.active
+    before = entry.catalog
+    tool = window.plot.picking_tool
+    window.actions["pick_" + mode].trigger()
+    tool.select(0, 1.25)
+    tool.select(5, 1.5)
+    expected = tuple(tool.pending)
+    assert len(tool.anchors) == 2
+    qtbot.keyClick(window.plot, Qt.Key.Key_Right)
+    assert tuple(tool.pending) == expected
+    window.actions["undo"].trigger()
+    assert len(tool.anchors) == 1
+    window.actions["undo"].trigger()
+    assert not tool.anchors and tool.pending is None
+    assert not window.actions["undo"].isEnabled()
+    assert window.session.active.catalog is before
+    window.actions["redo"].trigger()
+    window.actions["redo"].trigger()
+    assert tuple(tool.pending) == expected
+    window.actions["undo"].trigger()
+    tool.select(6, 1.75)
+    assert not window.actions["redo"].isEnabled()
+    qtbot.keyClick(window.plot, Qt.Key.Key_Escape)
+    assert window.session.active.catalog is before
+    assert not any(tool.anchor_history.values())
+    window.actions["undo"].trigger()
+    assert len(window.session.active.catalog.horizons) == len(before.horizons)-1
+
+def test_individual_picking_gui(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    window.open_demo()
+    path = str(tmp_path/"one.epick")
+    window.actions["add"].trigger()
+    count = len(window.session.active.catalog.horizons)
+    monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a:(path,"Active horizon (*.epick)"))
+    monkeypatch.setattr(QFileDialog,"getOpenFileName",lambda *a:(path,""))
+    window.save_picking()
+    window.load_picking()
+    catalog = window.session.active.catalog
+    assert len(catalog.horizons) == count+1
+    assert window.session.selected_horizon.id == catalog.active_id
+    window.actions["undo"].trigger()
+    assert len(window.session.active.catalog.horizons) == count
+    window.actions["redo"].trigger()
+    assert len(window.session.active.catalog.horizons) == count+1

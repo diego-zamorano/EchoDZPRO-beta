@@ -1,3 +1,7 @@
+# EchoDZPRO v0.32 - Manual and Smart Picking
+
+Undo or redo draft anchors before committing with Enter. Esc discards the draft. Save Picking offers all horizons or one active horizon. Individual imports append a fresh interpretation and preserve existing horizons. A protected RSD bottom can only be restored into an empty unlocked P1. Full catalog files keep the existing schema.
+
 # EchoDZPRO v0.29.3 - TXT location map
 
 For a Bubbles TXT known to use WGS 84 latitude and longitude, click **Use WGS 84 map** below the track. The selection applies only to this file's maps on this computer. Click WGS 84 again to clear it. Right-click the map to choose satellite imagery, street map or track only. Online maps send visible tile indices to the provider. Retry map appears when downloads fail.

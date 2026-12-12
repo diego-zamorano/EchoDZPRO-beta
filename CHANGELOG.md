@@ -1,3 +1,7 @@
+# EchoDZPRO v0.32 - Manual and Smart Picking
+
+Undo or redo draft anchors before committing with Enter. Esc discards the draft. Save Picking offers all horizons or one active horizon. Individual imports append a fresh interpretation and preserve existing horizons. A protected RSD bottom can only be restored into an empty unlocked P1. Full catalog files keep the existing schema.
+
 # EchoDZPRO v0.29.3
 
 Explicit per-source WGS 84 map display for unreferenced Bubbles TXT. Share the choice between overview and detail maps, retain native data and preserve tile colours. Retry failed visible tiles from the map toolbar.
