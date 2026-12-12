@@ -34,6 +34,8 @@ class Operation(StrEnum):
     BAND = "Reflection Band"
     GAIN = "Gain"
     OFFSET = "Offset"
+    SPIKE = filters1d.SPIKE
+    PREDICT = filters1d.PREDICT
     DC = 'Remove DC'
     DEWOW = 'Dewow'
     FFT_BP = 'FFT Band-pass'

@@ -133,3 +133,19 @@ def test_real_txt_processing(tmp_path):
     restored=load_project(saved,lambda path,sid,modality:decode_test_txt(path))
     assert restored.entries[0].processing==stack
     assert hashlib.sha256(restored.entries[0].profile.amplitudes).hexdigest()==before
+
+def test_dickson_deconvolution():
+    from echodzpro.filters1d import SPIKE, PREDICT, sample_rate
+    from echodzpro.processing import Stack
+    profile=decode_test_txt(source("ECHODZPRO_TEST_TXT"))
+    data=profile.amplitudes[:,:48]
+    raw=data.copy()
+    rate=sample_rate(profile)
+    for name,values in [(SPIKE,(4,1)),(PREDICT,(4,2,1))]:
+        stack=Stack().add(name,values)
+        stack.validate_profile(profile)
+        output=Stack.load(stack.dump()).evaluate(data,fs=rate)
+        assert np.isfinite(output).all()
+        assert not np.array_equal(output,raw)
+        np.testing.assert_equal(output[:,10:14],stack.evaluate(data[:,10:14],fs=rate))
+        np.testing.assert_equal(data,raw)

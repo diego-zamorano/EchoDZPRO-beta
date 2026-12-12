@@ -54,6 +54,7 @@ class TrackMap(pg.PlotWidget):
         self._profile_tracks={}
         self._last_box=None
         self._last_hover=None
+        self._drag = None
         self._mark_items=[]
         self.basemap=True
         self.provider="satellite"
@@ -209,6 +210,8 @@ class TrackMap(pg.PlotWidget):
             self.refresh_marks()
             return
         self._signature=signature
+        self._drag = None
+        self.viewport().unsetCursor()
         self.tiles.stop()
         self.rectangle=None
         self.cross=None
@@ -248,7 +251,7 @@ class TrackMap(pg.PlotWidget):
         self.getAxis("left").showLabel(False)
         if self.active_track is not None:
             t=self.active_track
-            self.setToolTip(f"{t.x_label} | {t.y_label} | {t.reference} | {len(self._tracks)} compatible channel(s)" + (" | Active profile has no mapped GPS" if self.active_track is None else ""))
+            self.setToolTip(f"Drag the red rectangle to move along the profile. | {t.x_label} | {t.y_label} | {t.reference} | {len(self._tracks)} compatible channel(s)" + (" | Active profile has no mapped GPS" if self.active_track is None else ""))
             self.autoRange()
         else:self.setToolTip("No valid native coordinates")
         self.update_viewport(force=True)
@@ -301,13 +304,107 @@ class TrackMap(pg.PlotWidget):
         self._last_box=b
         x0,x1,y0,y1=b
         self.rectangle.setData([x0,x1,x1,x0,x0],[y0,y0,y1,y1,y0])
-        if self.follow:
+        if self.follow and self._drag is None:
             bounds=follow_bounds(b,minimum=8. if self.projected else 0.)
             self.getViewBox().setRange(xRange=bounds[0],yRange=bounds[1],padding=0,disableAutoRange=True)
 
+    def _inside_window(self, position):
+        if self._last_box is None or self.owner.plot.display_geometry is None:
+            return False
+        vb = self.getViewBox()
+        loc = self.mapToScene(position)
+        if not vb.sceneBoundingRect().contains(loc):
+            return False
+        point = vb.mapSceneToView(loc)
+        sx, sy = map(abs, vb.viewPixelSize())
+        x0, x1, y0, y1 = self._last_box
+        return (x0-5*sx <= point.x() <= x1+5*sx and
+                y0-5*sy <= point.y() <= y1+5*sy)
+
+    def mousePressEvent(self, event):
+        pos = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton and self._inside_window(pos):
+            p = self.owner.plot
+            g = p.display_geometry
+            ranges = tuple(map(tuple, p.getViewBox().viewRange()))
+            axis = g.y if g.side else g.x
+            center = (np.mean(ranges[int(g.side)]) - axis.origin) / axis.step
+            candidates = []
+            for side, profile in enumerate(p.pair.profiles if p.pair else (p.profile,)):
+                track = self._profile_tracks.get(profile.source)
+                if track is None:continue
+                idx = np.flatnonzero(np.isfinite(track.x) & np.isfinite(track.y))
+                rows = np.asarray(track.positions[idx], dtype=int)
+                if p.pair:
+                    lookup = np.empty(profile.shape[1], dtype=int)
+                    native = p.pair.rows[:,side]
+                    valid = native >= 0
+                    lookup[native[valid]] = np.flatnonzero(valid)
+                    rows = lookup[rows]
+                if len(idx):
+                    candidates.append((track.x[idx], track.y[idx], rows))
+            if candidates:
+                x, y, rows = [np.concatenate(v) for v in zip(*candidates)]
+                anchor = np.argmin(np.abs(rows-center))
+                sx, sy = map(abs, self.getViewBox().viewPixelSize())
+                self._drag = dict(start=pos, ranges=ranges, geometry=g, rows=rows,
+                                  dx=(x-x[anchor])/sx, dy=(y[anchor]-y)/sy,
+                                  anchor=rows[anchor], center=center, last=center, moved=False)
+                self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def _drag_to(self, pos):
+        state = self._drag
+        delta = pos - state["start"]
+        if not state["moved"] and delta.manhattanLength() < 4:return
+        state["moved"] = True
+        # Distances are in screen pixels. Repeated GPS fixes should not jump
+        # to the first record when the current row is equally close.
+        d = (state["dx"]-delta.x())**2 + (state["dy"]-delta.y())**2
+        rows = state["rows"][d <= d.min()+1e-8]
+        options = rows-state["anchor"]+state["center"]
+        target = options[np.argmin(abs(options-state["last"]))]
+        g = state["geometry"]
+        target = np.clip(target, 0, (g.y if g.side else g.x).count-1)
+        if target == state["last"]:return
+        state["last"] = target
+        self.owner.plot._set_range(center_range(g, state["ranges"], target))
+
+    def mouseMoveEvent(self, event):
+        pos = event.position().toPoint()
+        if self._drag is not None:
+            self._drag_to(pos)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+        if self._inside_window(pos):
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+        elif self.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor:
+            self.viewport().unsetCursor()
+
+    def mouseReleaseEvent(self, event):
+        if self._drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position().toPoint()
+            self._drag_to(pos)
+            moved = self._drag["moved"]
+            self._drag = None
+            self.viewport().unsetCursor()
+            if moved:
+                self.update_viewport(force=True)
+            else:
+                self._navigate_click(self.mapToScene(pos))
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     def _clicked(self,event):
         if event.button()!=Qt.MouseButton.LeftButton or not self.getViewBox().sceneBoundingRect().contains(event.scenePos()):return
-        point=self.getViewBox().mapSceneToView(event.scenePos())
+        self._navigate_click(event.scenePos())
+
+    def _navigate_click(self, scene_pos):
+        point=self.getViewBox().mapSceneToView(scene_pos)
         active=self.owner.session.active
         if active is None:return
         hit=nearest_track(self._tracks,active.id,point.x(),point.y(),

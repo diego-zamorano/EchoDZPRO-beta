@@ -1,3 +1,7 @@
+# EchoDZPRO v0.36 - Deconvolucion sismica y navegacion en mapa
+
+Filtros causales spiking y predictivo por traza con regularizacion explicita. Arrastre del rectangulo rojo integrado desde v0.29.5.
+
 # EchoDZPRO v0.35 - Seismic trace QC and 2D processing
 
 Use Trace QC to mask native records after reviewing the count. Dropout actions are limited to supported zero runs in ORIGINAL. Interpolation requires explicit selection and correlated neighbours. Local 2D filters work on full traces with adjacent native columns. Global background uses the full profile. The active profile must fit in memory.

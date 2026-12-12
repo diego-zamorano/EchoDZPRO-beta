@@ -9,7 +9,11 @@ from scipy.ndimage import median_filter
 from echodzpro.domain import AxisKind, Modality
 
 # Display name -> ordered parameter labels (MATLAB dispatch in docs).
+SPIKE = "Spiking deconvolution"
+PREDICT = "Predictive deconvolution"
 PARAMS = {
+    SPIKE: ("Operator length (ms)", "Diagonal loading (%)"),
+    PREDICT: ("Operator length (ms)", "Prediction lag (ms)", "Diagonal loading (%)"),
     "Remove DC": (),
     "Dewow": ("Trend window (ms)",),
     "FFT Band-pass": ("Minimum frequency (Hz)", "Maximum frequency (Hz)", "Cosine transition (%)"),
@@ -41,6 +45,8 @@ def defaults(op,fs,ns):
     lo=min(100,.1*nyq); hi=min(2500,.625*nyq)
     bh=min(700,.95*nyq)
     return {
+        SPIKE:(min(32, max(2,ns//5))*dt,1.),
+        PREDICT:(min(32, max(2,ns//5))*dt,dt,1.),
         "Remove DC":(), "Dewow":(min(10,max(3*dt,.1*ns*dt)),),
         "FFT Band-pass":(min(100,.5*bh),bh,10),
         "FFT Low-pass":(hi,10),"FFT High-pass":(lo,10),
@@ -64,6 +70,12 @@ def validate(op,p,fs,n):
     if fs is None or not math.isfinite(fs) or fs<=0 or n<3:
         raise ValueError("Filter requires a positive sample rate and at least 3 samples.")
     nyq=fs/2
+    if op in (SPIKE,PREDICT):
+        size=math.floor(p[0]*fs/1000+.5)
+        lag=1 if op==SPIKE else math.floor(p[1]*fs/1000+.5)
+        if not 2<=size<=512 or lag<1 or 2*(size+lag-1)>n or not 0.001<=p[-1]<=100:
+            raise ValueError("Use 2-512 taps, positive lag, at least twice the filter span and 0.001-100% loading.")
+        return
     if op in WINDOWS:
         _window(op,p,fs,n);return
     if op=="Notch":
@@ -109,7 +121,31 @@ def _spectral(op,p,fs,a):
     ext=np.pad(a,((pad,pad),(0,0)),mode="reflect")
     return np.fft.irfft(np.fft.rfft(ext,n=nfft,axis=0)*w[:,None],n=nfft,axis=0)[pad:pad+n]
 
+def _deconvolve(op,p,fs,a):
+    """Causal prediction error using a regularized autocorrelation system.
+
+    Spiking is the unit-lag special case. Keep leading coefficient 1.
+    Each finite span fits its own operator, independent of adjacent traces.
+    """
+    from scipy.linalg import solve_toeplitz
+    from scipy.signal import correlate
+    size=math.floor(p[0]*fs/1000+.5)
+    lag=1 if op==SPIKE else math.floor(p[1]*fs/1000+.5)
+    result=a.copy()
+    for j,x in enumerate(a.T):
+        scale=np.max(np.abs(x))
+        if scale==0:continue
+        unit=x/scale
+        r=correlate(unit,unit,method="fft")[len(x)-1:len(x)-1+lag+size]
+        column=r[:size].copy()
+        column[0]*=1+p[-1]/100
+        predictor=solve_toeplitz(column,r[lag:lag+size])
+        result[lag:,j]-=np.convolve(x,predictor)[:len(x)-lag]
+    return result
+
+
 def _complete(op,p,fs,a):
+    if op in (SPIKE,PREDICT):return _deconvolve(op,p,fs,a)
     n=a.shape[0]
     if op=="Remove DC":return a-a.mean(axis=0)
     if op not in WINDOWS:return _spectral(op,p,fs,a)

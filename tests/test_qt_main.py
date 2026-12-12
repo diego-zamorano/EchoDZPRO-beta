@@ -957,3 +957,58 @@ def test_qc_spatial_undo(window,monkeypatch):
     window.actions["undo"].trigger()
     window.actions["undo"].trigger()
     np.testing.assert_equal(window.plot.frame.data,original)
+
+@pytest.mark.parametrize("channel", [0,3,4])
+@pytest.mark.parametrize("follow", [False,True])
+def test_red_box_drag(window,qtbot,channel,follow):
+    import numpy as np
+    from PySide6.QtCore import QPointF
+    window.open_demo()
+    window.profiles.setCurrentRow(channel)
+    m=window.track_plot
+    m.set_provider("none")
+    m.set_follow(follow)
+    p=window.plot
+    p.move(zoom=(4,4))
+    if not follow:m.show_overview()
+    qtbot.wait(80)
+    axis=int(p.display_geometry.side)
+    before=np.array(p.getViewBox().viewRange())
+    b=m._last_box
+    def scene(x,y):
+        return m.mapFromScene(m.getViewBox().mapViewToScene(QPointF(x,y)))
+    x=(b[0]+b[1])/2
+    y=(b[2]+b[3])/2
+    start=scene(x,y)
+    track=m.active_track
+    end=scene(x+track.x[76]-track.x[63], y+track.y[76]-track.y[63])
+    target=m.viewport()
+    qtbot.mousePress(target,Qt.MouseButton.LeftButton,pos=start)
+    assert m._drag is not None
+    initial=np.array(m.getViewBox().viewRange())
+    qtbot.mouseMove(target,end)
+    qtbot.wait(30)
+    np.testing.assert_allclose(m.getViewBox().viewRange(),initial)
+    qtbot.mouseRelease(target,Qt.MouseButton.LeftButton,pos=end)
+    after=np.array(p.getViewBox().viewRange())
+    assert m._drag is None and m.follow==follow
+    assert after[axis,0]>before[axis,0]+5
+    np.testing.assert_allclose(np.diff(after),np.diff(before))
+    np.testing.assert_allclose(after[1-axis],before[1-axis])
+    assert not window._dirty
+
+def test_deconvolution_undo(window,monkeypatch):
+    import numpy as np
+    from PySide6.QtWidgets import QInputDialog
+    from echodzpro.processing import Operation
+    window.open_demo()
+    panel=window.processing_panel
+    assert not panel.filter_menu.isEnabled()
+    window.profiles.setCurrentRow(4)
+    original=window.plot.frame.data.copy()
+    monkeypatch.setattr(QInputDialog,"getDouble",lambda *args:(args[3],True))
+    for op in (Operation.SPIKE,Operation.PREDICT):
+        panel.add(op)
+        assert not np.array_equal(original,window.plot.frame.data)
+        window.actions["undo"].trigger()
+        np.testing.assert_equal(window.plot.frame.data,original)
