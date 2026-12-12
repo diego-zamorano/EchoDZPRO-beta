@@ -7,12 +7,27 @@ from enum import StrEnum
 from numbers import Real
 import math
 import numpy as np
-from . import filters1d, gains
+from . import filters1d, gains, spatial
 from .horizon_layers import Frozen, MUTES
+from .trace_qc import Selection
 
-PARAMS = {**filters1d.PARAMS, **gains.PARAMS}
+PARAMS = {**filters1d.PARAMS, **gains.PARAMS, **spatial.PARAMS}
 
 class Operation(StrEnum):
+    STRIPE = spatial.STRIPE
+    RUNNING = spatial.MEAN
+    SUBTRACT = spatial.SUB
+    STACK = spatial.STACK
+    BACKGROUND = spatial.BACKGROUND
+    DIFFERENCE = spatial.DIFF
+    AVG = spatial.AVG
+    MED = spatial.MED
+    DILATE = spatial.DILATE
+    ERODE = spatial.ERODE
+    TAPER = spatial.TAPER
+    DROPOUT_MASK = spatial.MASK
+    DROPOUT_REPAIR = spatial.REPAIR
+    EXCLUDE = "Exclude traces"
     ABOVE = "Mute Above"
     BELOW = "Mute Below"
     BETWEEN = "Mute Between"
@@ -49,7 +64,7 @@ def number(value):
 class Layer:
     id: int
     operation: Operation
-    value: float | tuple[float,...] | Frozen
+    value: float | tuple[float,...] | Frozen | Selection
     visible: bool = True
     locked: bool = False
 
@@ -57,7 +72,12 @@ class Layer:
         if type(self.id) is not int or self.id<1:
             raise ValueError("Positive layer ID required.")
         object.__setattr__(self,"operation",Operation(self.operation))
-        if self.operation in MUTES:
+        if self.operation is Operation.EXCLUDE:
+            obj = Selection(**self.value) if isinstance(self.value,dict) else self.value
+            if not isinstance(obj, Selection):
+                raise ValueError("Trace selection required.")
+            object.__setattr__(self,"value",obj)
+        elif self.operation in MUTES:
             frozen = Frozen(**self.value) if isinstance(self.value,dict) else self.value
             if (not isinstance(frozen,Frozen) or len(frozen.ids)!=1+int(self.operation is Operation.BETWEEN)
                     or (self.operation is Operation.BAND and frozen.width<=0)):
@@ -122,16 +142,28 @@ class Stack:
 
     @property
     def full_trace(self):
-        return any(l.visible and (l.operation in PARAMS or l.operation in MUTES) for l in self.layers)
+        return any(l.visible and (l.operation in PARAMS or l.operation in MUTES or l.operation is Operation.EXCLUDE) for l in self.layers)
+
+    @property
+    def spatial_grid(self):
+        return any(l.visible and l.operation in spatial.PARAMS for l in self.layers)
 
     def validate_profile(self,profile):
+        if self.spatial_grid:
+            margin=sum(spatial.halo(l.operation,l.value) for l in self.layers if l.visible and l.operation in spatial.PARAMS)
+            if margin*profile.shape[0]>2000000:
+                raise ValueError("Combined spatial windows exceed the block memory budget.")
+        for i,l in enumerate(self.layers):
+            if l.operation in (spatial.MASK,spatial.REPAIR) and i!=0:
+                raise ValueError("Dropout detection must be first, before any mute or processing layer.")
         for layer in self.layers:
-            if layer.operation in MUTES:
+            if layer.operation in MUTES or layer.operation is Operation.EXCLUDE:
                 layer.value.validate(profile)
         if any(l.operation in PARAMS for l in self.layers):
             fs=filters1d.sample_rate(profile)
             for l in self.layers:
                 if l.operation in filters1d.PARAMS:filters1d.validate(l.operation,l.value,fs,profile.shape[0])
+                elif l.operation in spatial.PARAMS:spatial.validate(l.operation,l.value,fs,profile.shape[0])
                 elif l.operation in gains.PARAMS:gains.validate(l.operation,l.value,fs,profile.shape[0])
             if any(l.operation == gains.HORIZONTAL for l in self.layers):gains.profile_distance(profile)
 
@@ -141,12 +173,12 @@ class Stack:
     def paste(self,source):
         """Append portable recipes with fresh IDs; no source data copied."""
         if not isinstance(source,Stack):raise TypeError("Expected Stack.")
-        if any(l.operation in MUTES for l in source.layers):
+        if any(l.operation in MUTES or l.operation is Operation.EXCLUDE for l in source.layers):
             raise ValueError("Frozen layers are source-specific and cannot be pasted.")
         rows=tuple(replace(l,id=self.next_id+i) for i,l in enumerate(source.layers))
         return Stack(self.layers+rows,self.next_id+len(rows))
 
-    def evaluate(self,data,valid=None,*,fs=None,distance=None,records=None):
+    def evaluate(self,data,valid=None,*,fs=None,distance=None,records=None,offset=0,total=None,backgrounds=None):
         """Derived float64 copy, NaN for invalid/overflow; never fill missing data."""
         a=np.array(data,dtype=np.float64,copy=True)
         if valid is not None:
@@ -158,12 +190,17 @@ class Stack:
         with np.errstate(over="ignore",invalid="ignore"):
             for l in self.layers:
                 if l.visible:
-                    if l.operation in MUTES:
+                    if l.operation is Operation.EXCLUDE:
+                        l.value.apply(a,records)
+                    elif l.operation in MUTES:
                         a=l.value.apply(l.operation,a,records)
                     elif l.operation is Operation.GAIN:
                         a*=l.value
                     elif l.operation is Operation.OFFSET:
                         a+=l.value
+                    elif l.operation in spatial.PARAMS:
+                        a=spatial.apply(l.operation,l.value,fs,a,offset=offset,total=total,
+                                        background=None if backgrounds is None else backgrounds.get(l.id))
                     elif l.operation in gains.PARAMS:
                         a=gains.apply(l.operation,l.value,fs,a,distance=distance)
                     else:
@@ -173,7 +210,7 @@ class Stack:
 
     def dump(self):
         return {"next_id":self.next_id,"layers":[{"id":l.id,"operation":str(l.operation),
-                "value":l.value.dump() if isinstance(l.value,Frozen) else list(l.value) if isinstance(l.value,tuple) else l.value,"visible":l.visible,"locked":l.locked} for l in self.layers]}
+                "value":l.value.dump() if isinstance(l.value,(Frozen,Selection)) else list(l.value) if isinstance(l.value,tuple) else l.value,"visible":l.visible,"locked":l.locked} for l in self.layers]}
 
     @classmethod
     def load(cls,obj):

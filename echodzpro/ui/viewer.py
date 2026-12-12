@@ -163,6 +163,9 @@ def sample_grid(profile,g,si,ti,processing=None):
         native_si=profile.shape[0]-1-si if g.port else si
         raw=display_counts(profile,native_si[:,None],ti)
         valid=profile.valid_mask[np.ix_(native_si,ti)]
+    if processing is not None and processing.spatial_grid:
+        from echodzpro.spatial import grid
+        return grid(processing,profile,native_si,ti)
     if processing is not None and processing.full_trace:
         from echodzpro.filters1d import sample_rate
         fs=sample_rate(profile)

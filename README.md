@@ -1,3 +1,7 @@
+# EchoDZPRO v0.35 - Seismic trace QC and 2D processing
+
+Use Trace QC to mask native records after reviewing the count. Dropout actions are limited to supported zero runs in ORIGINAL. Interpolation requires explicit selection and correlated neighbours. Local 2D filters work on full traces with adjacent native columns. Global background uses the full profile. The active profile must fit in memory.
+
 # EchoDZPRO v0.33 - Frozen horizon filters and SideVu alignment
 
 Use Layers > Add > Horizon filters with the selected picking. Mute Between retains the interval. Blank and crossing references leave traces unchanged. Flatten preview shows original samples below the selected horizon on a relative time axis. Original picking coordinates are unchanged. Includes the SideVu fix from v0.29.4.

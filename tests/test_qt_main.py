@@ -937,3 +937,23 @@ def test_frozen_horizon_gui(window,qtbot,monkeypatch):
     np.testing.assert_equal(window.plot.frame.data,data)
     window.actions["redo"].trigger()
     assert np.all(window.plot.frame.data[:8,:9]==0.)
+
+def test_qc_spatial_undo(window,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+    from echodzpro.processing import Operation
+    import numpy as np
+    window.open_demo()
+    panel=window.processing_panel
+    assert not panel.spatial_menu.isEnabled() and not panel.qc_menu.isEnabled()
+    window.profiles.setCurrentRow(4)
+    original=window.plot.frame.data.copy()
+    monkeypatch.setattr(QInputDialog,"getInt",lambda *args:(1,True))
+    monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Yes)
+    panel.exclude("Exclude record")
+    assert np.isnan(window.plot.frame.data[:,1]).all()
+    panel.add(Operation.BACKGROUND)
+    assert np.isnan(window.plot.frame.data[:,1]).all()
+    assert not np.array_equal(original[:,0],window.plot.frame.data[:,0])
+    window.actions["undo"].trigger()
+    window.actions["undo"].trigger()
+    np.testing.assert_equal(window.plot.frame.data,original)

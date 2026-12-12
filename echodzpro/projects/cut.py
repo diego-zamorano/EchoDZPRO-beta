@@ -36,7 +36,10 @@ def subset(profile, records, stack=None):
     q=profile.take_traces(pos)
     if stack is None:return q
     stack.validate_profile(profile)
-    if stack.full_trace:
+    if stack.spatial_grid:
+        from echodzpro.spatial import grid
+        data=grid(stack,profile,np.arange(profile.shape[0]),np.asarray(pos))
+    elif stack.full_trace:
         from echodzpro.filters1d import sample_rate
         data=np.empty(q.shape,dtype=float)
         block=max(1,min(48,1000000//q.shape[0]))

@@ -3,7 +3,8 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import QHBoxLayout, QToolButton, QMenu, QInputDialog, QListWidgetItem, QWidget, QLabel, QSizePolicy
 from echodzpro.processing import Operation, PARAMS
 from echodzpro.horizon_layers import Frozen, MUTES
-from echodzpro import filters1d, gains
+from echodzpro.trace_qc import Selection, QC
+from echodzpro import filters1d, gains, spatial
 from echodzpro.domain import Modality
 from .icons import tool_icon
 
@@ -37,7 +38,16 @@ class ProcessingPanel:
         self.gain_menu=menu.addMenu("Gain")
         self.horizon_menu = menu.addMenu("Horizon filters")
         self.horizon_menu.addAction("Flatten preview...", self.flatten_preview)
+        self.qc_menu = menu.addMenu("Trace QC")
+        for method in QC:
+            self.qc_menu.addAction(method+"...", lambda checked=False,m=method:self.exclude(m))
+        self.spatial_menu = menu.addMenu("2D filters")
         for op in Operation:
+            if op in spatial.PARAMS:
+                target = self.qc_menu if op in (spatial.MASK,spatial.REPAIR) else self.spatial_menu
+                target.addAction(str(op),lambda checked=False,o=op:self.add(o))
+                continue
+            if op is Operation.EXCLUDE:continue
             if op in MUTES:
                 self.horizon_menu.addAction(str(op)+"...", lambda checked=False,o=op:self.add(o))
                 continue
@@ -89,6 +99,8 @@ class ProcessingPanel:
     @staticmethod
     def layer_label(layer):
         value=layer.value
+        if isinstance(value, Selection):
+            return f"Exclude {len(value.records)} traces ({value.method}, ORIGINAL)"
         if isinstance(value,Frozen):
             ids = ", ".join(f"P{i}" for i in value.ids)
             return f"{layer.operation} {ids} (frozen, taper {value.taper:g} ms, width {value.width:g} ms)"
@@ -136,6 +148,8 @@ class ProcessingPanel:
         self.filter_menu.setEnabled(seismic)
         self.gain_menu.setEnabled(seismic)
         self.horizon_menu.setEnabled(seismic)
+        self.qc_menu.setEnabled(seismic)
+        self.spatial_menu.setEnabled(seismic)
         self.paste_action.setEnabled(seismic and bool(self.paste_sources()))
         for key in ("rename","delete"): self.buttons[key].setEnabled(l is not None and not l.locked)
         for key,delta in (("stretch_v",1),("shrink_v",-1)):
@@ -171,7 +185,7 @@ class ProcessingPanel:
     def filter_values(self,op,previous=None):
         try:
             p=self.profile();fs=filters1d.sample_rate(p)
-            module=gains if op in gains.PARAMS else filters1d
+            module=spatial if op in spatial.PARAMS else gains if op in gains.PARAMS else filters1d
             initial=self.parameter_memory.get(op,module.defaults(op,fs,p.shape[0])) if previous is None else previous
             if previous is None:
                 try:module.validate(op,initial,fs,p.shape[0])
@@ -188,6 +202,36 @@ class ProcessingPanel:
         except (ValueError,TypeError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
             return None
+
+    def exclude(self, method):
+        from PySide6.QtWidgets import QMessageBox
+        p = self.profile()
+        if p is None or p.modality is not Modality.SEISMICS:return
+        example = None
+        if method in ("Similar waveform","Exclude record"):
+            example, ok = QInputDialog.getInt(self.window, method, "Trace position (0-based)", 0, 0, p.shape[1]-1)
+            if not ok:return
+        threshold = 0.
+        if method != "Exclude record":
+            corr = method == "Similar waveform"
+            label = {"Weak RMS":"Maximum RMS", "High RMS":"Minimum RMS",
+                     "Clipping":"Absolute clipping threshold", "Similar waveform":"Minimum signed correlation"}[method]
+            threshold, ok = QInputDialog.getDouble(self.window, method, label+" | ORIGINAL",
+                                                   .95 if corr else 0.,0.,1. if corr else 1e12,6)
+            if not ok:return
+        try:
+            value = Selection.select(p,method,threshold,example)
+        except ValueError as exc:
+            self.window.statusBar().showMessage(str(exc),10000)
+            return
+        summary = ", ".join(map(str,value.records[:10]))
+        answer = QMessageBox.question(self.window, "Trace QC",
+            f"Mask {len(value.records)} of {p.shape[1]} traces as NoData?\n"
+            f"First record IDs: {summary}\nNo samples will be interpolated.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.command(lambda s:s.add(Operation.EXCLUDE,value),"Exclude traces")
 
     def horizon_values(self, op):
         catalog = self.window.session.active.catalog
@@ -269,6 +313,10 @@ class ProcessingPanel:
     def edit(self):
         l=self.selected()
         if l is None or l.locked:return
+        if l.operation in spatial.PARAMS and not spatial.PARAMS[l.operation]:return
+        if l.operation is Operation.EXCLUDE:
+            self.window.statusBar().showMessage("Frozen QC selection. Remove and select again to change IDs.",10000)
+            return
         if l.operation in MUTES:
             from dataclasses import replace
             taper, ok = QInputDialog.getDouble(self.window, str(l.operation), "Cosine taper (ms)",
