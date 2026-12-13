@@ -27,7 +27,8 @@ def data():
 
 
 @pytest.mark.parametrize("filtered",[False,True])
-def test_segy_products(tmp_path,filtered):
+@pytest.mark.parametrize("disk", [False, True])
+def test_segy_products(tmp_path,filtered,disk):
     p=data()
     dest=tmp_path/"section.sgy"
     stack=Stack().add("Gain",2).add("Offset",.25) if filtered else None
@@ -44,9 +45,9 @@ def test_segy_products(tmp_path,filtered):
         assert struct.unpack_from(">h",header,88)[0]==1
         factor=abs(struct.unpack_from(">h",header,70)[0])
         assert struct.unpack_from(">i",header,72)[0]/factor==451000
-    result=import_extended(dest).project
+    result=import_extended(dest,cache_directory=tmp_path if disk else None).project
     save_project(result,tmp_path/"section.echo")
-    for project in [result,reopen_rsd(tmp_path/"section.echo",mixed=True).project]:
+    for project in [result,reopen_rsd(tmp_path/"section.echo",mixed=True,cache_directory=tmp_path if disk else None).project]:
         q=project.entries[0].profile
         assert q.coordinates.crs=="EPSG:32718" and q.amplitude_unit=="counts"
         np.testing.assert_equal(p.coordinates.x,q.coordinates.x)

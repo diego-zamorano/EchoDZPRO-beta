@@ -9,10 +9,10 @@ DEFAULT_BUDGET = 1024**3
 
 def retained(project):
     # Same conservative retained model as the single-file importer.
-    return getattr(project,"_cut_reserved_bytes",0)+sum(e.profile.amplitudes.nbytes + e.profile.valid_mask.nbytes
+    return getattr(project,"_cut_reserved_bytes",0)+sum(e.profile._amplitudes.resident_bytes + e.profile._valid.resident_bytes
                + 512*e.profile.shape[1] for e in project.entries)
 
-def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, existing=None, mixed=False, dat_options=None):
+def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, existing=None, mixed=False, dat_options=None, cache_directory=None):
     token=token or CancellationToken()
     from .seismic_extended import canonical
     annotations=[]
@@ -33,7 +33,7 @@ def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_B
         token.check()
         remaining=max_profile_bytes-used
         if remaining<=0: raise BudgetExceeded("Project memory budget exhausted.")
-        result=(import_recording if mixed else import_rsd)(path,token=token,max_profile_bytes=remaining,
+        result=(import_recording if mixed else import_rsd)(path,token=token,max_profile_bytes=remaining,cache_directory=cache_directory,
             **({"dat_options":(dat_options or {}).get(str(path))} if mixed else {}),
             progress=lambda s,d,t: progress(f"File {i}/{len(paths)}: {path.name} — {s}",d,t) if progress else None)
         digest=result.project.entries[0].profile.source.sha256
@@ -52,7 +52,7 @@ def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_B
     for item in annotations:project.set_marks(*item)
     return TraditionalImport(project,tuple(frequencies),tuple(unavailable))
 
-def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, mixed=False):
+def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, mixed=False, cache_directory=None):
     token=token or CancellationToken()
     if type(max_profile_bytes) is not int or max_profile_bytes<=0:
         raise ValueError("Invalid project memory budget.")
@@ -63,7 +63,7 @@ def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUD
         if source not in cache:
             remaining=max_profile_bytes-used
             if remaining<=0: raise BudgetExceeded("Project memory budget exhausted.")
-            result=(import_recording if mixed else import_rsd)(source,token=token,max_profile_bytes=remaining,
+            result=(import_recording if mixed else import_rsd)(source,token=token,max_profile_bytes=remaining,cache_directory=cache_directory,
                 **({"dat_options":{"dat_metadata":dat_metadata}} if mixed and dat_metadata is not None else {}),
                 progress=lambda s,d,t: progress(f"{source.name} — {s}",d,t) if progress else None)
             cache[source]=result
@@ -75,7 +75,7 @@ def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUD
         nonlocal used
         if amount+used>max_profile_bytes:raise BudgetExceeded("Cut replay exceeds shared memory budget.")
         used+=amount
-    project=load_project(path,loader,token=token,reserve_cut=reserve_cut)
+    project=load_project(path,loader,token=token,reserve_cut=reserve_cut,cache_directory=cache_directory)
     sources={e.profile.source for e in project.entries}
     return TraditionalImport(project,tuple(f for r in cache.values() for f in r.frequencies if f[0] in sources),
                              tuple(f"{p.name}: {m}" for p,r in cache.items() for m in r.unavailable))

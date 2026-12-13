@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
+import numpy as np
 from echodzpro.domain import Profile, SourceIdentity, TraceKey, Modality
 from echodzpro.domain.identity import index, text
 from echodzpro.picking import PickingCatalog, Horizon, Pick, Role
@@ -50,8 +51,14 @@ def fingerprint(p):
         h.update(b)
     def arr(a):
         put([a.dtype.str, a.shape])
-        # All Profile arrays are C contiguous, immutable byte-backed.
-        h.update(memoryview(a).cast("B"))
+        if a.flags.c_contiguous:
+            h.update(memoryview(a).cast("B"))
+        else:
+            # Keep fingerprints identical to the original C-order encoding.
+            with np.nditer(a, flags=["external_loop", "buffered"], order="C",
+                           buffersize=262144) as blocks:
+                for block in blocks:
+                    h.update(block.tobytes())
     put([p.source.sha256, p.source.stream, p.modality, p.amplitude_unit])
     for a in (p.amplitudes, p.valid_mask, p.record_ids):
         arr(a)
@@ -201,7 +208,7 @@ def save_project(project, path, *, token=None):
     return path
 
 
-def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=64*1024**2, token=None,reserve_cut=None):
+def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=64*1024**2, token=None,reserve_cut=None,cache_directory=None):
     """Reopen using a trusted application-supplied loader(path, source, modality).
     Relocations maps SHA-256 to explicit replacement paths. No dynamic imports.
     The full project is returned only after all profiles have been verified.
@@ -258,7 +265,7 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
                 raise ProjectError("Loader returned incompatible profile.")
             if "cut" in row:
                 from .cut import replay
-                profile=replay(profile,row["cut"],reserve=reserve_cut)
+                profile=replay(profile,row["cut"],reserve=reserve_cut,cache_directory=cache_directory,check=token.check)
             if fingerprint(profile) != row["fingerprint"]:
                 raise ProjectError("Reloaded profile differs from saved original.")
             catalog = load_catalog(profile, row["catalog"])

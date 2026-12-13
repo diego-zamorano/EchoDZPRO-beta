@@ -9,6 +9,7 @@ import numpy as np
 from .io import ByteSource, CancellationToken, InvalidRecording, UnsupportedFormat, BudgetExceeded, SourceChanged
 from .bubbles_dat import read_csv
 from .traditional import TraditionalImport
+from echodzpro.domain.arrays import decode_grid, grid_snapshots
 from echodzpro.domain import Profile, SourceIdentity, Axis, NativeCoordinates
 from echodzpro.projects import Entry, Project
 
@@ -79,9 +80,9 @@ def ibm32(data,endian):
     # Float64 preserves all 24-bit mantissas, including values outside IEEE32 range.
     return v
 
-def _budget(ns,nt,dtype,budget):
+def _budget(ns,nt,dtype,budget,cache_directory):
     if type(budget) is not int or budget<=0:raise ValueError("Invalid memory budget.")
-    if ns<2 or nt<1 or (2*np.dtype(dtype).itemsize+4)*ns*nt+1024*nt+64*ns>budget:
+    if ns<2 or nt<1 or ((2*np.dtype(dtype).itemsize+4)*ns*nt if cache_directory is None else 0)+1024*nt+64*ns>budget:
         raise BudgetExceeded("Seismic profile exceeds memory budget.")
 
 def _snapshot(c,axes):
@@ -168,7 +169,7 @@ def _native(x,y,z,unit):
     if unit=="deg" and (np.any(abs(x[ok])>180) or np.any(abs(y[ok])>90)):raise InvalidRecording("Geographic coordinates out of bounds.")
     return NativeCoordinates(x,y,x_unit=unit,y_unit=unit,z=z if np.isfinite(z).any() else None,z_unit="m" if np.isfinite(z).any() else None)
 
-def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=None,crs=None,dat_metadata=None,token=None,progress=None,max_profile_bytes=1024**3):
+def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=None,crs=None,dat_metadata=None,token=None,progress=None,max_profile_bytes=1024**3,cache_directory=None):
     token=token or CancellationToken();path=canonical(path);src=ByteSource(path);ext=path.suffix.lower()
     token.check()
     if ext==".bin":
@@ -184,20 +185,20 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
         info=reflex_info(path);ns,nt,dt,t0,dtype=[info[k] for k in ("ns","nt","dt","t0","dtype")]
         start=0;head=158;stream="reflex:raw" if ext==".dat" else "reflex:processed";ref=f"ReflexW {stream}; companion SHA256={info['header_sha']}";unit="m" if info["dist"]=="meter" else "unknown"
     if not math.isfinite(dt) or dt<=0:raise InvalidRecording("Invalid sample interval.")
-    _budget(ns,nt,dtype,max_profile_bytes)
+    _budget(ns,nt,dtype,max_profile_bytes,cache_directory)
     extension=None
     valid=None
     records=np.arange(1,nt+1,dtype=np.int64)
     amplitude_unit="imported native amplitudes"
     if stream=="segy:section":
         from echodzpro.segy_export import read_extension
-        extension=read_extension(src,start,ns,nt,dt,token)
+        extension=read_extension(src,start,ns,nt,dt,token,cache_directory=cache_directory,max_profile_bytes=max_profile_bytes)
         if extension is not None:
             product,valid=extension
             traces=hashlib.sha256()
             records=product["records"]
             amplitude_unit=product["amplitude_unit"]
-    raw=np.empty((ns,nt),dtype=np.dtype(dtype).newbyteorder("="),order="F")
+    raw=decode_grid((ns,nt),np.dtype(dtype).newbyteorder("="),cache_directory)
     xyz=np.full((nt,3),np.nan); units=set()
     digest=hashlib.sha256()
     with src.path.open("rb") as f:
@@ -271,6 +272,7 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
     sha=digest.hexdigest()
     if src.sha256(token=token)!=sha:raise SourceChanged("Seismic source changed during import.")
     if stream.startswith("reflex:") and reflex_info(path)["header_sha"]!=info["header_sha"]:raise SourceChanged("ReflexW companion changed during import.")
+    raw,valid=grid_snapshots(raw,valid,cache_directory,max_profile_bytes,token.check)
     p=Profile(source=SourceIdentity(sha,stream),modality="Seismics",amplitudes=raw,record_ids=records,valid_mask=valid,
               amplitude_unit=amplitude_unit,sample_axes=[Axis("two_way_time",float(t0)+np.arange(ns,dtype=float)*dt,"ms",ref)],trace_axes=axes,coordinates=coords)
     if progress:progress("Decoded "+stream,nt,nt)

@@ -1,3 +1,7 @@
+# EchoDZPRO v0.42 - Cache temporal y procesamiento por bloques
+
+Cache SSD para RSD y sismica, con recortes y reapertura. El hito 0.41 de proyectos MATLAB se retiro del alcance.
+
 # EchoDZPRO v0.40.1 - Processing
 
 Use Processing beside Settings to add filters. Choose 1D Filter or 2D Filter on seismic profiles. Review all parameters together, then Apply or Cancel. Layers keeps the processing history and editing controls.
@@ -332,3 +336,15 @@ Open an RSD project, then select **Settings** in the top toolbar. Default source
 The small map defaults to Satellite. Right-click to select Satellite, Street map or Track only. Online maps send visible tile coordinates to the provider; no sonar samples are sent. The Esri imagery is intended for authorized interactive viewing, not bulk retrieval/export. Check the provider terms for your use. Attribution is displayed below the map. The track remains visible without internet.
 
 Drag the horizontal/vertical splitter handles to resize Location Map, History and Layers. Layers are shown bottom-aligned, ORIGINAL below the editable layers. History retains 20 actions; double-click an entry to restore the state after that entry, or use Ctrl+Z / Ctrl+Shift+Z. Import is the baseline, not an undoable copy of the previous acquisition. Opening a saved project starts an empty history. History is not stored in .echo. If an underlying command has been evicted by its memory budget, navigation stops with a warning. Unsaved edit protection remains active.
+
+
+### Temporary disk storage
+
+Set `ECHODZPRO_CACHE_DIRECTORY` to an existing writable directory on a local SSD
+before starting EchoDZPRO to store decoded acoustic and seismic grids in temporary
+files. The same setting applies to opening, appending and reopening projects.
+`ECHODZPRO_MEMORY_MIB` sets the shared import budget in MiB (default 1024).
+Allow temporary space for the decode and immutable copies of the active grid plus
+its validity mask. The configured budget is an estimate for the importer and
+does not cap the Windows working set or filesystem cache. Project manifests
+continue pointing to the original recordings.

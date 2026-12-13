@@ -72,7 +72,8 @@ def test_manifest_tamper(tmp_path):
     with pytest.raises(ValueError,match="contiguous"):load_project(path,lambda *args:p)
 
 
-def test_real_txt_cut_reopen(tmp_path):
+@pytest.mark.parametrize("disk", [False, True])
+def test_real_txt_cut_reopen(tmp_path,disk):
     import os
     from echodzpro.readers.rsd_project import import_recording,reopen_rsd
     path=os.environ.get("ECHODZPRO_TEST_TXT")
@@ -82,9 +83,10 @@ def test_real_txt_cut_reopen(tmp_path):
     n=e.profile.shape[1]
     start,stop=n//3,n//3+min(40,n//3)
     original=e.profile.amplitudes[:,start:stop].copy()
-    apply_cut(project,e.id,start,stop)
+    directory=tmp_path if disk else None
+    apply_cut(project,e.id,start,stop,cache_directory=directory)
     dest=tmp_path/"cut.echo";save_project(project,dest)
-    reloaded=reopen_rsd(dest,mixed=True).project.entries[0]
+    reloaded=reopen_rsd(dest,mixed=True,cache_directory=directory).project.entries[0]
     np.testing.assert_array_equal(reloaded.profile.amplitudes,original)
     assert reloaded.profile.key_at(0)==e.profile.key_at(start)
     np.testing.assert_array_equal(reloaded.profile.coordinates.x,e.profile.coordinates.x[start:stop])

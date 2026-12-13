@@ -1,4 +1,6 @@
 """Modal import transaction: worker never touches Qt widgets or session."""
+import os
+from pathlib import Path
 from PySide6.QtCore import QThread, Signal, Qt
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QProgressBar,QPushButton
 from echodzpro.readers.io import CancellationToken
@@ -14,15 +16,23 @@ class ImportWorker(QThread):
         self.result=None; self.error=None
     def run(self):
         try:
+            storage = {}
+            if self.operation != "save":
+                directory = os.environ.get("ECHODZPRO_CACHE_DIRECTORY")
+                if directory:
+                    storage["cache_directory"] = Path(directory)
+                budget = os.environ.get("ECHODZPRO_MEMORY_MIB")
+                if budget is not None:
+                    storage["max_profile_bytes"] = int(budget) * 1024**2
             if self.operation=="save":
                 self.result=save_project(self.project,self.path,token=self.token)
             elif self.operation=="append":
-                self.result=import_many(self.path,existing=self.project,mixed=True,token=self.token,dat_options=self.dat_options,
+                self.result=import_many(self.path,existing=self.project,mixed=True,token=self.token,dat_options=self.dat_options,**storage,
                     progress=lambda s,d,t:self.progress.emit(s,int(100*d/max(1,t))))
             else:
                 fn={"import":import_recording,"many":lambda p,**kw:import_many(p,mixed=True,**kw),"reopen":lambda p,**kw:reopen_rsd(p,mixed=True,**kw)}[self.operation]
-                options=({"dat_options":self.dat_options.get(str(__import__("pathlib").Path(self.path).resolve()))} if self.operation=="import" else {"dat_options":self.dat_options} if self.operation=="many" else {})
-                self.result=fn(self.path,token=self.token,**options,
+                options=({"dat_options":self.dat_options.get(str(Path(self.path).resolve()))} if self.operation=="import" else {"dat_options":self.dat_options} if self.operation=="many" else {})
+                self.result=fn(self.path,token=self.token,**options,**storage,
                     progress=lambda s,d,t:self.progress.emit(s,int(100*d/max(1,t))))
         except Exception as exc:
             self.error=exc

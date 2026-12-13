@@ -16,9 +16,10 @@ def files(tmp):
     b.write_bytes(head()+record(20,1,extra=metadata())+record(9,4))
     return a,b
 
-def test_multifile_roundtrip(tmp_path):
+@pytest.mark.parametrize("disk", [False, True])
+def test_multifile_roundtrip(tmp_path,disk):
     a,b=files(tmp_path)
-    p=import_many([a,b])
+    p=import_many([a,b],cache_directory=tmp_path if disk else None)
     es=p.project.entries
     assert len(es)==3 and len({e.id for e in es})==3
     assert len({e.profile.source.sha256 for e in es})==2
@@ -27,7 +28,7 @@ def test_multifile_roundtrip(tmp_path):
     p.project.select(es[-1].id)
     p.project.history().apply("add",lambda c:c.add())
     saved=save_project(p.project,tmp_path/"project.echo")
-    r=reopen_rsd(saved)
+    r=reopen_rsd(saved,cache_directory=tmp_path if disk else None)
     assert r.project.active_id==es[-1].id
     assert len(r.project.entries[-1].catalog.horizons)==2
     assert r.frequencies==p.frequencies

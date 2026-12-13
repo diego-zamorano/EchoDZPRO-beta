@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 import numpy as np
 from echodzpro.domain import Modality, Profile
+from echodzpro.domain.arrays import decode_grid, grid_snapshots
 from echodzpro.picking import PickingCatalog
 from echodzpro.processing import Stack, LayerHistory
 from echodzpro.ui.viewer import geometry
@@ -17,7 +18,7 @@ MAX_STAGES=20
 DEFAULT_BUDGET=1024**3
 
 def cost(profile):
-    return profile.amplitudes.nbytes+profile.valid_mask.nbytes+512*profile.shape[1]
+    return profile._amplitudes.resident_bytes+profile._valid.resident_bytes+512*profile.shape[1]
 
 def source_metadata(profile):
     stream=profile.source.stream
@@ -27,12 +28,14 @@ def source_metadata(profile):
     from echodzpro.readers.seismic_extended import STREAMS,metadata
     return metadata(profile) if stream in STREAMS else None
 
-def subset(profile, records, stack=None):
+def subset(profile, records, stack=None, *, cache_directory=None, check=None):
     if profile.modality is not Modality.SEISMICS:raise ValueError("Cut is currently supported for seismic profiles.")
     if not isinstance(records,list) or not records or any(type(x) is not int for x in records):raise ValueError("Invalid cut record IDs.")
     pos=[profile._positions.get(x) for x in records]
     if any(x is None for x in pos) or pos!=list(range(pos[0],pos[0]+len(pos))):
         raise ValueError("Cut requires a contiguous interval of existing original traces.")
+    if cache_directory is not None:
+        return _disk_subset(profile,pos,stack,cache_directory,check)
     q=profile.take_traces(pos)
     if stack is None:return q
     stack.validate_profile(profile)
@@ -53,7 +56,43 @@ def subset(profile, records, stack=None):
                    record_ids=q.record_ids,amplitude_unit=q.amplitude_unit,sample_axes=q.sample_axes,
                    trace_axes=q.trace_axes,coordinates=q.coordinates,ping_depth=q.ping_depth)
 
-def replay(profile,recipe,reserve=None):
+def _disk_subset(profile, positions, stack, directory, check):
+    selection=slice(positions[0],positions[-1]+1)
+    samples=profile.amplitudes[:,selection]
+    valid=profile.valid_mask[:,selection]
+    if stack is not None:
+        stack.validate_profile(profile)
+        data=decode_grid(samples.shape,np.float64,directory)
+        mask=decode_grid(samples.shape,bool,directory)
+        width=max(1,min(48,1000000//samples.shape[0]))
+        if stack.spatial_grid:
+            from echodzpro.spatial import grid
+            grid(stack,profile,np.arange(samples.shape[0]),np.asarray(positions),out=data,check=check)
+        elif stack.full_trace:
+            from echodzpro.filters1d import sample_rate
+            fs=sample_rate(profile)
+            distance=stack.distance(profile)
+            if distance is not None:distance=distance[selection]
+        for start in range(0,len(positions),width):
+            if check:check()
+            part=slice(start,start+width)
+            if not stack.spatial_grid:
+                kwargs={}
+                if stack.full_trace:
+                    kwargs=dict(fs=fs,records=profile.record_ids[selection][part],
+                                distance=None if distance is None else distance[part])
+                data[:,part]=stack.evaluate(samples[:,part],valid[:,part],**kwargs)
+            mask[:,part]=np.isfinite(data[:,part])
+        samples,valid=data,mask
+    samples,valid=grid_snapshots(samples,valid,directory,8*1024**2,check)
+    return Profile(source=profile.source,modality=profile.modality,amplitudes=samples,
+                   valid_mask=valid,record_ids=profile.record_ids[selection],
+                   amplitude_unit=profile.amplitude_unit,sample_axes=profile.sample_axes,
+                   trace_axes=tuple(axis.take(positions) for axis in profile.trace_axes),
+                   coordinates=None if profile.coordinates is None else profile.coordinates.take(positions))
+
+
+def replay(profile,recipe,reserve=None,*,cache_directory=None,check=None):
     if not isinstance(recipe,dict) or set(recipe)!={"original_fingerprint","stages"} or fingerprint(profile)!=recipe["original_fingerprint"]:
         raise ValueError("Cut original profile fingerprint mismatch.")
     stages=recipe["stages"]
@@ -63,8 +102,8 @@ def replay(profile,recipe,reserve=None):
         stack=None if stage["baked"] is None else Stack.load(stage["baked"])
         records=stage["records"]
         if not isinstance(records,list) or not records or len(records)>profile.shape[1]:raise ValueError("Invalid cut length.")
-        if reserve:reserve((profile.shape[0]*(32 if stack is not None else 3*(profile.amplitudes.dtype.itemsize+1))+512)*len(records))
-        profile=subset(profile,records,stack)
+        if reserve:reserve(cut_estimate(profile,len(records),stack is not None,cache_directory))
+        profile=subset(profile,records,stack,cache_directory=cache_directory,check=check)
     return profile
 
 def cut_catalog(catalog,profile):
@@ -139,7 +178,12 @@ def install(project,s,expected):
         else:mapping[id]=value
     project.select(id)
 
-def apply_cut(project,id,start,stop,*,filtered=False,budget=DEFAULT_BUDGET):
+def cut_estimate(profile,count,filtered,cache_directory):
+    width=count if cache_directory is None else min(count,max(1,min(48,1000000//profile.shape[0])))
+    return profile.shape[0]*(32 if filtered else 3*(profile.amplitudes.dtype.itemsize+1))*width+512*count
+
+
+def apply_cut(project,id,start,stop,*,filtered=False,budget=DEFAULT_BUDGET,cache_directory=None):
     """Commit after validating all state, keeping before/after for Undo/Redo.
     start inclusive, stop exclusive, zero-based original display positions.
     Conservative session allocation accounting reserves prior cut snapshots.
@@ -150,11 +194,11 @@ def apply_cut(project,id,start,stop,*,filtered=False,budget=DEFAULT_BUDGET):
         raise ValueError("Select a proper nonempty seismic interval.")
     stages=[] if before.recipe is None else before.recipe["stages"]
     if len(stages)>=MAX_STAGES:raise ValueError("Cut stage limit reached.")
-    estimate=(p.shape[0]*(32 if filtered else 3*(p.amplitudes.dtype.itemsize+1))+512)*(stop-start)
+    estimate=cut_estimate(p,stop-start,filtered,cache_directory)
     if retained(project)+estimate>budget:raise ValueError("Cut exceeds the shared memory budget; select a smaller interval.")
     records=list(map(int,p.record_ids[start:stop]))
     stack=before.processing.current if filtered else None
-    q=subset(p,records,stack)
+    q=subset(p,records,stack,cache_directory=cache_directory)
     cat=cut_catalog(before.history.current,q)
     layers=Stack() if filtered else before.processing.current
     entry=Entry(id,before.entry.path,q,cat,layers)

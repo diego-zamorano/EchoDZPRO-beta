@@ -5,6 +5,7 @@ import numpy as np
 from .io import ByteSource, CancellationToken, InvalidRecording, BudgetExceeded, SourceChanged
 from .formats import default_registry, Format
 from .traditional import TraditionalImport
+from echodzpro.domain.arrays import decode_grid, grid_snapshots
 from echodzpro.domain import Profile, SourceIdentity, Axis, NativeCoordinates
 from echodzpro.projects import Entry, Project
 
@@ -54,14 +55,14 @@ def metadata(profile):
     rows=None if c is None else [[float(c.x[i]),float(c.y[i]),None if c.z is None or not np.isfinite(c.z[i]) else float(c.z[i]),None if utc is None else float(utc[i]%86400)] for i in range(profile.shape[1])]
     return {"sample_rate_hz":rate,"rows":rows}
 
-def read_bubbles_dat(path, *, sample_rate_hz=None, csv_path=None, dat_metadata=None, token=None,progress=None,max_profile_bytes=1024**3):
+def read_bubbles_dat(path, *, sample_rate_hz=None, csv_path=None, dat_metadata=None, token=None,progress=None,max_profile_bytes=1024**3,cache_directory=None):
     token=token or CancellationToken()
     source=ByteSource(path)
     if default_registry().detect(source,token=token).format!=Format.BUBBLES_DAT:raise InvalidRecording("Expected Bubbles DAT.")
     header=source.read(0,158,token=token); ns=int.from_bytes(header[4:8],"little")
     stride=158+4*ns; nt=source.size//stride
     if type(max_profile_bytes) is not int or max_profile_bytes<=0:raise ValueError("Invalid memory budget.")
-    if 12*ns*nt+1024*nt+16*ns>max_profile_bytes:raise BudgetExceeded("Bubbles DAT exceeds memory budget.")
+    if (12*ns*nt if cache_directory is None else 0)+1024*nt+16*ns>max_profile_bytes:raise BudgetExceeded("Bubbles DAT exceeds memory budget.")
     if dat_metadata is not None:
         if not isinstance(dat_metadata,dict) or set(dat_metadata)!={"sample_rate_hz","rows"} or csv_path is not None or sample_rate_hz is not None:raise InvalidRecording("Invalid DAT metadata.")
         sample_rate_hz=dat_metadata["sample_rate_hz"]
@@ -87,7 +88,7 @@ def read_bubbles_dat(path, *, sample_rate_hz=None, csv_path=None, dat_metadata=N
                 if np.any(np.diff(utc)<0):raise ValueError("Non-monotonic UTC.")
                 axes=[Axis("acquisition_time",utc,"s","UTC seconds of day, unwrapped; date unknown")]
         except (TypeError,ValueError) as e:raise InvalidRecording(str(e)) from e
-    raw=np.empty((ns,nt),np.float32); digest=hashlib.sha256()
+    raw=decode_grid((ns,nt),np.float32,cache_directory); digest=hashlib.sha256()
     with source.path.open("rb") as f:
         source._verify(f)
         for i in range(nt):
@@ -101,7 +102,8 @@ def read_bubbles_dat(path, *, sample_rate_hz=None, csv_path=None, dat_metadata=N
         if f.read(1):raise SourceChanged("DAT size changed.")
         source._verify(f)
     if source.sha256(token=token)!=digest.hexdigest():raise SourceChanged("DAT changed during decoding.")
-    p=Profile(source=SourceIdentity(digest.hexdigest(),"bubbles:dat"),modality="Seismics",amplitudes=raw,record_ids=np.arange(1,nt+1,dtype=np.int64),amplitude_unit="native float32",sample_axes=[Axis("two_way_time",np.arange(ns,dtype=float)*dt,"ms",f"record start; rate={rate!r}")],trace_axes=axes,coordinates=coords)
+    raw,valid=grid_snapshots(raw,None,cache_directory,max_profile_bytes,token.check)
+    p=Profile(source=SourceIdentity(digest.hexdigest(),"bubbles:dat"),modality="Seismics",amplitudes=raw,record_ids=np.arange(1,nt+1,dtype=np.int64),amplitude_unit="native float32",sample_axes=[Axis("two_way_time",np.arange(ns,dtype=float)*dt,"ms",f"record start; rate={rate!r}")],trace_axes=axes,coordinates=coords,valid_mask=valid)
     if progress:progress("Decoded Bubbles DAT",nt,nt)
     token.check()
     return p

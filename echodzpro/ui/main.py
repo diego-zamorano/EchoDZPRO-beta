@@ -744,7 +744,10 @@ class MainWindow(QMainWindow):
         project=self.session.project
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            before,after=apply_cut(project,e.id,first-1,last,filtered=mode==choices[1])
+            import os
+            before,after=apply_cut(project,e.id,first-1,last,filtered=mode==choices[1],
+                                   cache_directory=os.environ.get("ECHODZPRO_CACHE_DIRECTORY") or None,
+                                   budget=int(os.environ.get("ECHODZPRO_MEMORY_MIB","1024"))*1024**2)
             self.history.record(f"Cut {e.path.name}: {first}–{last}",lambda:install(project,before,after),lambda:install(project,after,before))
             self._dirty=True
             self.refresh()
@@ -1159,38 +1162,25 @@ class MainWindow(QMainWindow):
         from echodzpro.picking.files import save_picking
         e=self.session.active
         if e is None or e.catalog is None:return
-        filters="EchoDZPRO picking (*.epick)" + (";;SonarDZPRO seismic MAT (*.mat)" if str(e.profile.modality)=="Seismics" else "")
-        filters = filters.replace("EchoDZPRO picking (*.epick)",
-                                  "All horizons (*.epick);;Active horizon (*.epick)")
+        filters="All horizons (*.epick);;Active horizon (*.epick)"
         path,chosen=QFileDialog.getSaveFileName(self,"Save Picking","",filters)
         if not path:return
         try:
-            if path.lower().endswith(".mat") or "MAT" in chosen:
-                from echodzpro.picking.legacy_mat import save_mat
-                if not path.lower().endswith(".mat"):path+=".mat"
-                save_mat(e.catalog,self.session.selected_horizon.id,e.path,path)
-                self.statusBar().showMessage("MAT exported: active horizon only.")
-            else:
-                if not path.lower().endswith(".epick"):path+=".epick"
-                single = chosen.startswith("Active horizon")
-                save_picking(e.catalog, path, horizon_id=self.session.selected_horizon.id if single else None)
+            if not path.lower().endswith(".epick"):path+=".epick"
+            single=chosen.startswith("Active horizon")
+            save_picking(e.catalog,path,horizon_id=self.session.selected_horizon.id if single else None)
         except Exception as exc:QMessageBox.warning(self,"Save Picking",str(exc))
 
     def load_picking(self):
         from echodzpro.picking.files import load_picking
         e=self.session.active
         if e is None or e.catalog is None:return
-        filters="EchoDZPRO picking (*.epick)" + (";;SonarDZPRO seismic MAT (*.mat)" if str(e.profile.modality)=="Seismics" else "")
+        filters="EchoDZPRO picking (*.epick)"
         path,_=QFileDialog.getOpenFileName(self,"Load Picking","",filters)
         if not path:return
         try:
             before=e.catalog
-            if path.lower().endswith(".mat"):
-                from echodzpro.picking.legacy_mat import load_mat
-                if QMessageBox.question(self,"Legacy picking","Import into the active horizon? Legacy MAT has no source hash; verify the acquisition.")!=QMessageBox.StandardButton.Yes:return
-                loaded=load_mat(before,self.session.selected_horizon.id,e.path,path)
-            else:
-                loaded=load_picking(e.profile,path,current=before)
+            loaded=load_picking(e.profile,path,current=before)
             hist=self.session.project.history()
             after=hist.apply("Load Picking",lambda c:loaded._copy(next_id=max(c.next_id,loaded.next_id)))
             self._record_change("Load Picking",hist,before,after,picking=True)

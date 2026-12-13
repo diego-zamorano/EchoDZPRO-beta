@@ -16,9 +16,10 @@ def make(tmp_path,lines=None,header=b"SAMPLERATE 8000\r\n"):
     p=tmp_path/"s.txt";p.write_bytes(header+b"".join(lines if lines is not None else [line(),line(utc="000000",z=""),line(utc="000000")]))
     return p
 
-def test_native_values_and_metadata(tmp_path):
+@pytest.mark.parametrize("disk", [False, True])
+def test_native_values_and_metadata(tmp_path,disk):
     p=make(tmp_path)
-    r=read_bubbles_txt(p); a=r.profile
+    r=read_bubbles_txt(p,cache_directory=tmp_path if disk else None); a=r.profile
     assert a.shape==(4,3) and a.amplitudes.dtype==np.float32 and r.has_24bit
     np.testing.assert_array_equal(a.amplitudes[:,0],[0,32767,-32768,-.5])
     np.testing.assert_array_equal(a.sample_axes[0].values,[0,.125,.25,.375])
@@ -84,11 +85,17 @@ def test_cli(tmp_path):
     import json
     assert json.loads(result.stdout)["traces"]==3
 
-def test_real_txt_production():
+@pytest.mark.parametrize("disk", [False, True])
+def test_real_txt_production(tmp_path,disk):
     path=os.environ.get("ECHODZPRO_TEST_TXT")
     if not path:pytest.skip("ECHODZPRO_TEST_TXT not supplied")
     from test_real_sources import decode_test_txt
-    r=read_bubbles_txt(path); a=decode_test_txt(Path(path))
+    budget = 64*1024**2 if disk else 1024**3
+    r=read_bubbles_txt(path,cache_directory=tmp_path if disk else None,max_profile_bytes=budget)
+    if disk:
+        with pytest.raises(BudgetExceeded):
+            read_bubbles_txt(path,max_profile_bytes=budget)
+    a=decode_test_txt(Path(path))
     assert r.profile.source.sha256==a.source.sha256
     np.testing.assert_array_equal(r.profile.amplitudes,a.amplitudes)
     np.testing.assert_array_equal(r.profile.sample_axes[0].values,a.sample_axes[0].values)

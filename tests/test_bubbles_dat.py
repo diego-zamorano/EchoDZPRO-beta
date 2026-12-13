@@ -25,9 +25,10 @@ def gps(tmp_path):
 """)
     return p
 
-def test_dat_values(tmp_path):
+@pytest.mark.parametrize("disk", [False, True])
+def test_dat_values(tmp_path,disk):
     p,a=make(tmp_path)
-    q=read_bubbles_dat(p,sample_rate_hz=8000,csv_path=gps(tmp_path))
+    q=read_bubbles_dat(p,sample_rate_hz=8000,csv_path=gps(tmp_path),cache_directory=tmp_path if disk else None)
     np.testing.assert_array_equal(q.amplitudes,a)
     np.testing.assert_array_equal(q.sample_axes[0].values,[0,.125,.25])
     np.testing.assert_array_equal(q.trace_axes[0].values,[86399,86400,86400])

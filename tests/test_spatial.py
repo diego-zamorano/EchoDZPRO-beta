@@ -46,9 +46,21 @@ def test_dropout_opt_in_original_only():
         Stack().add("Gain",2).add(s.REPAIR,(1,.9)).validate_profile(profile())
 
 
-def test_global_background_after_local_filter():
+@pytest.mark.parametrize("disk", [False, True])
+def test_global_background_after_local_filter(tmp_path,disk):
     p=profile(shape=(21,600))
+    if disk:
+        from echodzpro.domain import Profile
+        from echodzpro.domain.arrays import grid_snapshots
+        raw, valid = grid_snapshots(np.asfortranarray(p.amplitudes),p.valid_mask,tmp_path,8192)
+        p = Profile(source=p.source, modality=p.modality, amplitudes=raw, valid_mask=valid,
+                    record_ids=p.record_ids, amplitude_unit=p.amplitude_unit,
+                    sample_axes=p.sample_axes, trace_axes=p.trace_axes, coordinates=p.coordinates)
     stack=Stack().add(s.AVG,(1,4)).add(s.BACKGROUND,()).add(s.TAPER,(.5,4))
     expected=stack.evaluate(p.amplitudes,fs=4000)
     actual=s.grid(stack,p,np.arange(21),np.arange(0,600,3))
     np.testing.assert_allclose(actual,expected[:,::3],atol=1e-5)
+    if disk:
+        cut=subset(p,list(map(int,p.record_ids[100:510])),stack,cache_directory=tmp_path)
+        assert cut._amplitudes.resident_bytes == 0
+        np.testing.assert_allclose(cut.amplitudes,expected[:,100:510],atol=1e-5)

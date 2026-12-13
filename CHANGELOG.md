@@ -1,3 +1,7 @@
+# EchoDZPRO v0.42 - Cache temporal y procesamiento por bloques
+
+Cache SSD para RSD y sismica, con recortes y reapertura. El hito 0.41 de proyectos MATLAB se retiro del alcance.
+
 # EchoDZPRO v0.40.1 - Processing
 
 Use Processing beside Settings to add filters. Choose 1D Filter or 2D Filter on seismic profiles. Review all parameters together, then Apply or Cancel. Layers keeps the processing history and editing controls.

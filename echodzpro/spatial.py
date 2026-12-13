@@ -165,7 +165,7 @@ def apply(op,p,fs,x,*,offset=0,total=None,background=None,records=None):
     else:raise ValueError("Unsupported operator.")
     return y.astype(np.float32).astype(float)
 
-def grid(stack,profile,si,ti):
+def grid(stack,profile,si,ti,*,out=None,check=None):
     """Compute sparse display or Cut using original neighbouring traces."""
     from .filters1d import sample_rate
     from .processing import Stack
@@ -175,7 +175,14 @@ def grid(stack,profile,si,ti):
         if layer.visible and layer.operation in migration.PARAMS:
             source = stack
             if index == len(stack.layers)-1:
-                return migration.migrated_grid(source,index,profile,si,ti)
+                if out is None:
+                    return migration.migrated_grid(source,index,profile,si,ti)
+                width=max(1,min(48,1000000//profile.shape[0]))
+                for start in range(0,len(ti),width):
+                    if check:check()
+                    part=slice(start,start+width)
+                    out[:,part]=migration.migrated_grid(source,index,profile,si,ti[part])
+                return out
             stack = Stack(source.layers[index+1:],stack.next_id)
             break
     fs=sample_rate(profile)
@@ -187,6 +194,7 @@ def grid(stack,profile,si,ti):
         width=max(1,min(256,1500000//ns))
         start=0
         while start<len(indices):
+            if check:check()
             first=int(indices[start])
             stop=int(np.searchsorted(indices,first+width))
             lo=max(0,first-margin)
@@ -215,7 +223,8 @@ def grid(stack,profile,si,ti):
                 sums+=np.nansum(block,axis=1,keepdims=True)
                 counts+=np.isfinite(block).sum(axis=1,keepdims=True)
             backgrounds[l.id]=sums/np.maximum(counts,1)
-    out=np.empty((len(si),len(ti)))
+    if out is None:
+        out=np.empty((len(si),len(ti)))
     order=np.argsort(ti)
     for pos,block in blocks(stack,np.asarray(ti)[order]):
         out[:,order[pos]]=block[si]

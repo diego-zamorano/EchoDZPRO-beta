@@ -6,6 +6,7 @@ import re
 import numpy as np
 from .io import ByteSource, CancellationToken, InvalidRecording, BudgetExceeded, SourceChanged, UnsupportedFormat
 from .formats import default_registry, Format
+from echodzpro.domain.arrays import decode_grid, grid_snapshots
 from echodzpro.domain import Profile, SourceIdentity, Axis, NativeCoordinates
 from echodzpro.projects import Entry, Project
 from .traditional import TraditionalImport
@@ -79,7 +80,7 @@ def _lines(f,source,token):
         if len(line)>MAX_LINE:raise BudgetExceeded("Bubbles TXT trace exceeds 4 MiB line budget.")
         yield start,f.tell(),line
 
-def read_bubbles_txt(path,*,token=None,progress=None,max_profile_bytes=1024**3):
+def read_bubbles_txt(path,*,token=None,progress=None,max_profile_bytes=1024**3,cache_directory=None):
     """Two read-only passes with hash/stat verification and bounded line buffers.
 
     Like MATLAB, allow a minority of irregular-length records only if a
@@ -124,7 +125,7 @@ def read_bubbles_txt(path,*,token=None,progress=None,max_profile_bytes=1024**3):
     nt=counts[dominant]; ns=dominant//8
     if 10*nt<9*len(rows):raise InvalidRecording("Mixed/damaged TXT: dominant sample count covers less than 90% of records.")
     # Float32 input + immutable snapshot, validity masks, index, and line scratch.
-    estimate=12*ns*nt+1024*len(rows)+8*dominant+8*ns
+    estimate=(12*ns*nt if cache_directory is None else 0)+1024*len(rows)+8*dominant+8*ns
     if estimate>max_profile_bytes:raise BudgetExceeded(f"Bubbles TXT requires about {estimate/1048576:.1f} MiB; budget {max_profile_bytes/1048576:.1f} MiB.")
     retained=[h for h in rows if h.hex_length==dominant]
     rejected=tuple(h.record_id for h in rows if h.hex_length!=dominant)
@@ -133,7 +134,7 @@ def read_bubbles_txt(path,*,token=None,progress=None,max_profile_bytes=1024**3):
     utc+=offsets
     if np.any(np.diff(utc)<0):raise InvalidRecording("Non-monotonic UTC timestamps.")
     time=utc-utc[0]
-    samples=np.empty((ns,nt),dtype=np.float32)
+    samples=decode_grid((ns,nt),np.float32,cache_directory)
     sha=digest.hexdigest(); second=hashlib.sha256(); j=0; i=0; has24=False
     stage("Decoding Bubbles TXT",0,source.size)
     with source.path.open("rb") as f:
@@ -164,11 +165,12 @@ def read_bubbles_txt(path,*,token=None,progress=None,max_profile_bytes=1024**3):
     coords=NativeCoordinates([h.longitude for h in retained],[h.latitude for h in retained],
         x_unit="deg",y_unit="deg",z=z if np.isfinite(z).any() else None,
         z_unit="m" if np.isfinite(z).any() else None)
+    samples,valid=grid_snapshots(samples,None,cache_directory,max_profile_bytes,token.check)
     profile=Profile(source=SourceIdentity(sha,"bubbles:txt"),modality="Seismics",amplitudes=samples,
         record_ids=[h.record_id for h in retained],amplitude_unit="16-bit-equivalent counts",
         sample_axes=[Axis("two_way_time",twt,"ms","record start")],
         trace_axes=[Axis("acquisition_time",time,"s","first retained UTC fix; repeats preserved")],
-        coordinates=coords)
+        coordinates=coords,valid_mask=valid)
     token.check()
     return BubblesTXT(profile,rate,tuple(rows),rejected,has24)
 

@@ -61,7 +61,7 @@ RSD (Traditional, ClearVu, SideVu), Seismics (Bubbles y SEG-Y), interpretación 
 | Versión | Objetivo | Criterio de aceptación |
 |---|---|---|
 | 1.30 | Picking manual universal | P1–Pn, edición en vista principal, trazas originales, protección P1 y cambios de escala; RSD compatible. |
-| 1.31 | Smart Picking universal | Anclas, preview, Enter/Esc, flechas, scroll, Ctrl+Z/Ctrl+Shift+Z; sin diálogo modal ni extrapolación automática. |
+| 1.31 | Smart Picking universal | Anclas, preview, Enter/Esc, flechas, scroll, Ctrl+Z/Ctrl+Shift+Z; sin diálogo modal ni extrapolación automática. Reabrir la comparación científica antes de 1.49 debido a la diferencia observada por el usuario. |
 | 1.32 | Picking Manager y guardado | Guardar/cargar individual y conjunto, gestionar nombres, colores, roles, visibilidad y bloqueos; rechazar fuente incompatible. |
 | 1.33 | Filtros por horizontes | Mute Above/Below/Between/Reflection Band y Flatten reversible; referencias congeladas y tratamiento de cruces y huecos. |
 | 1.34 | Quality Control y edición de trazas | Trazas débiles/saturadas, selección por ejemplo, exclusión reversible, máscaras y undo/redo. |
@@ -74,7 +74,7 @@ RSD (Traditional, ClearVu, SideVu), Seismics (Bubbles y SEG-Y), interpretación 
 | Versión | Objetivo | Criterio de aceptación |
 |---|---|---|
 | 1.40 | Exportación sísmica y GIS | PNG, GPS SHP/KMZ, SEG-Y original/filtrado, horizontes CSV/MAT/SHP; verificar relectura, unidades, coordenadas y NoData. |
-| 1.41 | Compatibilidad de proyectos MATLAB | Importador acotado de proyectos y pickings RSD/Seismics; validar esquemas y documentar variantes no admitidas. |
+| 1.41 | Fuera de alcance | El trabajo comienza con proyectos y pickings nuevos de EchoDZPRO. |
 | 1.42 | Procesamiento fuera de RAM | Bloques con halos correctos, caché SSD y presupuesto configurable; filtros globales con estrategia específica. |
 | 1.43 | Rendimiento 2D | Medir RAM, tiempos y latencia con archivos reales grandes; no reducir resolución de productos científicos. |
 | 1.44 | Procesos en segundo plano | Progreso, cancelación, cierre de ventana y manejo de errores sin dejar workers vivos ni alterar el proyecto. |
@@ -137,3 +137,24 @@ Puerta automática v1.09 superada en Windows (329 núcleo, 25 Qt, 6 omitidas opc
 
 ## Estado v1.11
 Decodificación por pulso y metadatos de canales implementados. 368 pruebas del núcleo aprobadas; 25 Qt pendientes. Prefijo real íntegro validado a nivel binario, sin aceptar calibración acústica SideVu 3*N. Fuente original íntegra, política de sincronización, integración gráfica y aceptación científica pendientes. Próxima v1.12 Traditional.
+
+
+### Comparacion de Smart Picking antes de la aceptacion 2D
+
+Generar anclas nuevas sobre perfiles de Seismics y RSD Traditional/ClearVu. Usar el mismo intervalo, corredor, polaridad y umbral en la referencia MATLAB y EchoDZPRO. Medir desviacion del reflector, continuidad, cambios a reflectores vecinos y falsos positivos sobre trazas con huecos o senal debil. Verificar que se conserven las anclas exactas y que no haya extrapolacion. Incluir secciones con reflectores cruzados y cambios de contraste. Preservar el flujo no modal y conservar SideVu fuera del picking.
+
+
+### Avance del procesamiento fuera de RAM
+
+La apertura, la incorporacion de grabaciones y la reapertura pueden usar un directorio SSD mediante ECHODZPRO_CACHE_DIRECTORY. ECHODZPRO_MEMORY_MIB establece el presupuesto estimado de importacion. Los datos y las mascaras son temporales y de solo lectura una vez decodificados. Los proyectos conservan las rutas y las huellas de los originales.
+
+El TXT de Dickson y los cuatro canales de 12MAR24-1523-01.RSD se validaron con 64 MiB configurados. Las huellas RSD coinciden con la lectura en RAM; las cuatro matrices y mascaras representan 587035474 bytes. El presupuesto no mide el conjunto de trabajo de Windows. El filtro global de fondo coincide con la evaluacion completa en la prueba sintetica en disco. El recorte crudo y filtrado admite almacenamiento temporal, incluso al reproducir la receta durante la reapertura. Las mascaras SEG-Y extendidas se descomprimen por bloques en modo SSD; el texto y los bits comprimidos se leen dentro del limite preexistente. Falta medir el consumo del proceso y el rendimiento en perfiles grandes.
+
+
+En Windows se midio una importacion RSD por modo en procesos nuevos. Para
+12MAR24-1523-01.RSD, el pico del conjunto de trabajo fue 756.9 MiB en RAM y
+246.6 MiB en SSD. El tiempo de importacion fue 14.41 s y 11.05 s respectivamente.
+Es una medicion local con el orden RAM primero y SSD despues, sin controlar la
+cache del sistema. Los tiempos requieren repeticiones para comparar rendimiento.
+Pasaron 32 pruebas de Cut, filtros espaciales y reapertura RSD, y 25 de SEG-Y y
+formatos sismicos extendidos.

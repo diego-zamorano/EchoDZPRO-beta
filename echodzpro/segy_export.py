@@ -150,7 +150,7 @@ def export_segy(profile,path,*,stack=None,source_crs=None,token=None,progress=No
     return _atomic(path,write,token)
 
 
-def read_extension(src,start,ns,nt,dt,token):
+def read_extension(src,start,ns,nt,dt,token,*,cache_directory=None,max_profile_bytes=1024**3):
     from .projects.storage import unique
     if src.read(0,len(MARKER),token=token)!=MARKER:return None
     if not 0<start-3600<=LIMIT+3200:raise InvalidRecording("Missing or oversized extended text.")
@@ -170,7 +170,18 @@ def read_extension(src,start,ns,nt,dt,token):
             raw=base64.b64decode(d["valid"],validate=True)
             if len(raw)!=nt*((ns+7)//8):raise ValueError
             bits=np.frombuffer(raw,dtype=np.uint8).reshape(nt,-1)
-            mask=np.unpackbits(bits,axis=1,count=ns).T.view(bool)
+            if cache_directory is None:
+                mask=np.unpackbits(bits,axis=1,count=ns).T.view(bool)
+            else:
+                from .domain.arrays import decode_grid
+                mask=decode_grid((ns,nt),bool,cache_directory)
+                width=max(1,min(256,max_profile_bytes//(4*ns)))
+                for start in range(0,nt,width):
+                    token.check()
+                    part=slice(start,start+width)
+                    mask[:,part]=np.unpackbits(bits[part],axis=1,count=ns).T.view(bool)
+            # The expanded mask is returned separately from the provenance.
+            d.pop("valid")
         return d,mask
     except (TypeError,ValueError,KeyError,RecursionError,OverflowError) as exc:
         raise InvalidRecording("Invalid EchoDZPRO extended text.") from exc

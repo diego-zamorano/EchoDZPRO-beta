@@ -93,7 +93,9 @@ class Profile:
             raise TypeError("Profile requires SourceIdentity.")
         modality = Modality(modality)
         text(amplitude_unit, "Amplitude unit")
-        raw = FrozenArray(amplitudes, ndim=2, kinds="iuf")
+        raw = amplitudes if isinstance(amplitudes, FrozenArray) else FrozenArray(amplitudes, ndim=2, kinds="iuf")
+        if len(raw.shape) != 2 or raw.values.dtype.kind not in "iuf":
+            raise ValueError("Expected a two-dimensional numeric sample grid.")
         ns, nt = raw.shape
         if ns == 0 or nt == 0:
             raise ValueError("Profile requires at least one sample and one trace.")
@@ -118,11 +120,16 @@ class Profile:
         else:
             if np.ma.isMaskedArray(valid_mask):
                 raise TypeError("Validity must be a plain Boolean array.")
-            valid = np.asarray(valid_mask)
+            valid = valid_mask.values if isinstance(valid_mask, FrozenArray) else np.asarray(valid_mask)
             if valid.dtype.kind != "b" or valid.shape != raw.shape:
                 raise ValueError("Validity must be Boolean and match amplitudes.")
-            if not integer_samples and np.any(valid & ~np.isfinite(raw.values)):
-                raise ValueError("Nonfinite amplitudes cannot be marked valid.")
+            if not integer_samples:
+                samples = raw.values
+                with np.nditer([samples, valid], flags=["external_loop", "buffered"],
+                               buffersize=262144) as blocks:
+                    for values, flags in blocks:
+                        if np.any(flags & ~np.isfinite(values)):
+                            raise ValueError("Nonfinite amplitudes cannot be marked valid.")
         sample_axes = checked_axes(sample_axes, ns, _SAMPLE_KINDS, sample=True)
         trace_axes = checked_axes(trace_axes, nt, _TRACE_KINDS)
         if coordinates is not None and (not isinstance(coordinates, NativeCoordinates) or coordinates.x.shape != (nt,)):
@@ -132,7 +139,8 @@ class Profile:
                 raise ValueError("Invalid per-ping depth geometry.")
             for j,n in enumerate(ping_depth.counts):
                 if valid[int(n):,j].any(): raise ValueError("Padding must be invalid.")
-        for name, value in (("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", FrozenArray(valid, ndim=2, kinds="b")), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
+        mask = valid_mask if isinstance(valid_mask, FrozenArray) else FrozenArray(valid, ndim=2, kinds="b")
+        for name, value in (("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", mask), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
             object.__setattr__(self, name, value)
 
     @property

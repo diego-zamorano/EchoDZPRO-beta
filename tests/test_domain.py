@@ -168,3 +168,26 @@ def test_parity_status_implemented_requirements():
     from echodzpro.inventory import load_inventory
     _, requirements, _ = load_inventory()
     assert {r["id"] for r in requirements if r["estado_python"] == "implementado"} == ({"C03", "P01", "S01", "S02", "S03"} | {f"F{i:02d}" for i in range(1,15)})
+
+
+def test_disk_profile_snapshots(tmp_path):
+    from echodzpro.domain import Profile, SourceIdentity
+    from echodzpro.domain.arrays import FrozenArray
+
+    source = np.arange(100, dtype=">f4").reshape(10, 10)
+    samples = source[::-2, 1::2]
+    expected = samples.copy()
+    valid = np.ones(samples.shape, dtype=bool)
+    disk_samples = FrozenArray(samples, ndim=2, kinds="f", directory=tmp_path, block_bytes=12)
+    disk_mask = FrozenArray(valid, ndim=2, kinds="b", directory=tmp_path, block_bytes=3)
+    profile = Profile(source=SourceIdentity("a"*64, "demo"), modality="Seismics",
+                      amplitudes=disk_samples, valid_mask=disk_mask,
+                      record_ids=range(5), amplitude_unit="counts")
+    source.fill(0)
+    valid.fill(False)
+    np.testing.assert_array_equal(profile.amplitudes, expected)
+    assert profile.amplitudes.dtype == expected.dtype
+    assert profile.valid_mask.all()
+    assert profile._amplitudes is disk_samples and profile._valid is disk_mask
+    with pytest.raises(ValueError):
+        profile.amplitudes.setflags(write=True)
