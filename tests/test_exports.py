@@ -25,6 +25,38 @@ def test_project_known_geometry(beam,sign):
     assert set(plan.data[np.isfinite(plan.data)])=={4,5}
     assert np.isnan(plan.data).any() and fingerprint(p)==before
 
+@pytest.mark.parametrize("beam,sign",[(2,1),(3,-1)])
+def test_depth_grid(tmp_path,beam,sign):
+    from rasterio.transform import from_origin
+    import hashlib
+    depth=tmp_path/"depth.tif"
+    values=np.full((12,6),3.,np.float32)
+    values[:,2]=-9999
+    values[:,4]=4.
+    with rasterio.open(depth,"w",driver="GTiff",count=1,width=6,height=12,
+                       transform=from_origin(500000,5000006,1,1),crs="EPSG:32618",
+                       nodata=-9999,dtype="float32") as dst:
+        dst.write(values,1)
+        dst.set_band_unit(1,"m")
+    p=profile(beam)
+    with pytest.raises(ValueError,match="DEPTH_REFERENCE"):
+        project_sidevu(p,target_crs="EPSG:32618",resolution=1,depth_grid=depth)
+    with rasterio.open(depth,"r+") as dst:
+        dst.update_tags(DEPTH_REFERENCE="TRANSDUCER")
+    with pytest.raises(ValueError,match="projected CRS"):
+        project_sidevu(p,target_crs="EPSG:32617",resolution=1,depth_grid=depth)
+    plan=project_sidevu(p,target_crs="EPSG:32618",resolution=1,depth_grid=depth)
+    assert plan.info["pings_used"]==4
+    assert plan.info["depth_source"]==hashlib.sha256(depth.read_bytes()).hexdigest()
+    out=export_plan(plan,tmp_path/"result.tif")
+    with rasterio.open(out) as ds:
+        assert np.isfinite(ds.read(1)).sum()==15
+        for col,expected in [(0,[3,3,4,5]),(4,[4,4,5,np.nan]),(2,[np.nan]*4)]:
+            samples=[ds.read(1)[ds.index(500000+col,5000000+sign*g)] for g in (.5,1.5,2.5,3.5)]
+            np.testing.assert_equal(samples,expected)
+        np.testing.assert_equal(ds.read_masks(1)>0,np.isfinite(plan.data))
+
+
 def test_manual_depth():
     p=profile();q=profile(1);cat=PickingCatalog(q).edit_bottom([(q.key_at(1),Pick(2)),(q.key_at(3),Pick(2))])
     np.testing.assert_equal(manual_depth(p,cat),[np.nan,2,np.nan,2,np.nan])

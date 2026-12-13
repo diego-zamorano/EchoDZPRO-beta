@@ -1,5 +1,5 @@
 """Bounded RSD exports. Geographic outputs require declared/explicit CRS.
-Plan raster is a sparse flat-bottom projection, not a bathymetric DEM.
+Plan rasters use flat-bottom or transducer-relative bathymetry.
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,7 +74,7 @@ class Plan:
     crs: CRS
     info: dict
 
-def project_sidevu(p,*,target_crs,source_crs=None,source_crs_origin=None,resolution=.25,catalog=None,token=None,progress=None,max_pixels=MAX_PIXELS):
+def project_sidevu(p,*,target_crs,source_crs=None,source_crs_origin=None,resolution=.25,catalog=None,token=None,progress=None,max_pixels=MAX_PIXELS,depth_grid=None):
     from rasterio.transform import from_origin
     token=token or CancellationToken();token.check()
     side=side_of(p); d=p.ping_depth
@@ -84,6 +84,12 @@ def project_sidevu(p,*,target_crs,source_crs=None,source_crs_origin=None,resolut
     if not target.is_projected or len(target.axis_info)!=2 or any(a.unit_conversion_factor!=1 for a in target.axis_info): raise ValueError('Target must be a projected metre CRS.')
     x,y,s,origin=_xy(p,target,source_crs); t=_times(p)
     H=d.bottom if catalog is None else manual_depth(p,catalog)
+    grid=None
+    if depth_grid is not None:
+        from .bathymetry import load_depth_grid
+        if catalog is not None:
+            raise ValueError("Choose either bathymetry or P1.")
+        grid=load_depth_grid(depth_grid,target,token)
     good=np.isfinite(x)&np.isfinite(y)&np.isfinite(t)
     ix=np.flatnonzero(good); ix=ix[np.argsort(t[ix],kind='stable')]; tt=t[ix]
     if len(ix)<2: raise ValueError('Insufficient GPS/time support.')
@@ -91,31 +97,52 @@ def project_sidevu(p,*,target_crs,source_crs=None,source_crs_origin=None,resolut
     left=np.searchsorted(tt,t-1.5,'left'); right=np.searchsorted(tt,t+1.5,'right')-1
     a=ix[np.clip(left,0,len(ix)-1)]; b=ix[np.clip(right,0,len(ix)-1)]
     dx=x[b]-x[a];dy=y[b]-y[a];norm=np.hypot(dx,dy)
-    ok=good&(right>left)&(t[b]>t[a])&(norm>=.5)&np.isfinite(H)&(H>0)&np.isfinite(d.start)&(d.end>H)
+    ok=good&(right>left)&(t[b]>t[a])&(norm>=.5)&np.isfinite(d.start)&np.isfinite(d.end)
+    if grid is None:
+        ok &= np.isfinite(H)&(H>0)&(d.end>H)
+    else:
+        ok &= (d.end>d.start)&(d.counts>=2)
     jj=np.flatnonzero(ok)
     if not len(jj):raise ValueError('No pings with supported heading, range and bottom depth.')
     if int(d.counts[jj].sum())>MAX_SAMPLES: raise ValueError('Projection exceeds sample budget; export a smaller acquisition.')
     sign=1 if side=='Port' else -1
     ux=-dy[jj]/norm[jj]*sign;uy=dx[jj]/norm[jj]*sign
-    rmax=np.sqrt((d.end[jj]-H[jj])*(d.end[jj]+H[jj]))
+    rmax=d.end[jj] if grid is not None else np.sqrt((d.end[jj]-H[jj])*(d.end[jj]+H[jj]))
+    if grid is not None and (np.ceil(rmax/resolution).sum()>MAX_SAMPLES or rmax.max()/resolution>1000000):
+        raise ValueError("Bathymetry sampling exceeds budget. Increase pixel size.")
     xx=x[jj]; yy=y[jj]; ex=xx+ux*rmax;ey=yy+uy*rmax
     xmin=float(min(xx.min(),ex.min())); xmax=float(max(xx.max(),ex.max())); ymin=float(min(yy.min(),ey.min()));ymax=float(max(yy.max(),ey.max()))
     west=np.floor(xmin/resolution)*resolution; north=np.ceil(ymax/resolution)*resolution+resolution
     w=int(np.floor((xmax-west)/resolution))+1;h=int(np.floor((north-ymin)/resolution))+1
     if w*h>max_pixels:raise ValueError(f'Projection requires {w*h:,} pixels; increase pixel size.')
     sums=np.zeros(w*h,np.float64); counts=np.zeros(w*h,np.uint32)
+    used=0
     for k,j in enumerate(jj):
         if k%64==0:report(token,progress,k,len(jj))
-        i=np.arange(d.counts[j]);r=np.linspace(d.start[j],d.end[j],len(i));v=(r>H[j])&p.valid_mask[i,j]
-        i=i[v];r=r[v]; g=np.sqrt((r-H[j])*(r+H[j]))
+        if grid is None:
+            i=np.arange(d.counts[j]);r=np.linspace(d.start[j],d.end[j],len(i));v=(r>H[j])&p.valid_mask[i,j]
+            i=i[v];r=r[v]; g=np.sqrt((r-H[j])*(r+H[j]))
+        else:
+            g=np.arange(.5*resolution,rmax[k],resolution)
+            depth=grid.depth(xx[k]+ux[k]*g,yy[k]+uy[k]*g)
+            r=np.hypot(g,depth)
+            inside=(r>=d.start[j])&(r<=d.end[j])
+            i=np.rint((r[inside]-d.start[j])/(d.end[j]-d.start[j])*(d.counts[j]-1)).astype(int)
+            valid=p.valid_mask[i,j]
+            i,g=i[valid],g[inside][valid]
         col=np.floor((xx[k]+ux[k]*g-west)/resolution).astype(int);row=np.floor((north-yy[k]-uy[k]*g)/resolution).astype(int)
         valid=(col>=0)&(col<w)&(row>=0)&(row<h); flat=row[valid]*w+col[valid]
         z=display_counts(p,i[valid],j).astype(float)
+        used+=int(bool(len(z)))
         np.add.at(sums,flat,z);np.add.at(counts,flat,1)
     report(token,progress,len(jj),len(jj)); data=np.full(w*h,np.nan,np.float32);v=counts>0;data[v]=sums[v]/counts[v]
     if not v.any():raise ValueError('No valid bottom samples projected.')
     data=data.reshape(h,w);data.setflags(write=False)
     info=metadata(p,product='SideVu flat-bottom plan',source_crs=s.to_string(),source_crs_origin=source_crs_origin or origin,target_crs=target.to_string(),resolution_m=float(resolution),depth_method='recorded bottom' if catalog is None else 'P1 exact unique clock match',depth_source=None if catalog is None else catalog.profile.source.stream,heading='local GPS course in target grid; 1.5 s each side',aggregation='mean of samples in pixel; no interpolation',pings_used=len(jj),pings_total=p.shape[1],occupied_pixels=int(v.sum()))
+    info["pings_used"]=used
+    if grid is not None:
+        info.update(product="SideVu bathymetric plan",depth_method="positive depth below transducer (m)",
+                    depth_source=grid.sha256, sampling="nearest depth cell and nearest native slant sample")
     return Plan(data,from_origin(west,north,resolution,resolution),target,info)
 
 def rgba(data,palette_name='Grayscale',display_levels=None,*,inverse=False):
@@ -173,7 +200,7 @@ def export_plan(plan,path,*,palette_name='Grayscale',inverse=False,token=None):
             if not (-180<=west<east<=180 and -90<=south<north<=90 and east-west<180):raise ValueError('KMZ extent crosses geographic limits.')
             data=np.full((hh,ww),np.nan,np.float32)
             reproject(plan.data,data,src_transform=plan.transform,src_crs=plan.crs.to_wkt(),src_nodata=np.nan,dst_transform=tr,dst_crs='EPSG:4326',dst_nodata=np.nan,resampling=Resampling.nearest)
-            root,doc=_kml();overlay=_tag(doc,'GroundOverlay');_tag(overlay,'name','SideVu flat-bottom plan');_tag(_tag(overlay,'Icon'),'href','plan.png');box=_tag(overlay,'LatLonBox')
+            root,doc=_kml();overlay=_tag(doc,'GroundOverlay');_tag(overlay,'name',info['product']);_tag(_tag(overlay,'Icon'),'href','plan.png');box=_tag(overlay,'LatLonBox')
             for k,v in [('north',north),('south',south),('east',east),('west',west)]:_tag(box,k,v)
             info.update(kmz_crs='EPSG:4326',kmz_bounds=[west,south,east,north],kmz_resampling='nearest')
             _zip(q,{'doc.kml':ET.tostring(root,encoding='utf-8',xml_declaration=True),'plan.png':_png(data,info,palette_name),'metadata.json':json.dumps(info)})

@@ -67,7 +67,7 @@ def export_active(window):
         source=effective_rsd_crs(p,window.session.project)
         origin=("project RSD "+window.session.project.rsd_crs_origin
                 if source and is_rsd(p) and p.coordinates.crs is None else None)
-        target=None;catalog=None;resolution=.25
+        target=None;catalog=None;resolution=.25;depth_grid=None
         marks=window.plot.annotation_tool.marks()
         reverse=window.plot.seismic_display.reverse_polarity
         if (kind.startswith("GPS") or kind.startswith("SideVu plan") or
@@ -81,9 +81,13 @@ def export_active(window):
             if not ok:return
             candidates=[a for a in window.session.entries if a.catalog is not None and a.profile.modality in (Modality.TRADITIONAL,Modality.CLEARVU) and a.profile.source.sha256==p.source.sha256]
             names=['Recorded RSD depth']+[f'P1: {window.session.compact_label(a)} [{a.profile.source.stream}]' for a in candidates]
-            mode,ok=QInputDialog.getItem(window,'Bottom correction','Depth source (flat bottom; P1 exact time matches only):',names,0,False)
+            names.append("Bathymetry GeoTIFF (depth below transducer)")
+            mode,ok=QInputDialog.getItem(window,'Bottom correction','Depth source (P1 requires exact time matches):',names,0,False)
             if not ok:return
-            if mode!=names[0]:catalog=candidates[names.index(mode)-1].catalog
+            if mode==names[-1]:
+                depth_grid,_=QFileDialog.getOpenFileName(window,"Depth in metres, DEPTH_REFERENCE=TRANSDUCER","","GeoTIFF (*.tif *.tiff)")
+                if not depth_grid:return
+            elif mode!=names[0]:catalog=candidates[names.index(mode)-1].catalog
         if kind.endswith("SEG-Y") and p.coordinates is not None and not source:
             source=_crs(window,p)
         if kind.endswith("SEG-Y") and QMessageBox.question(window,"SEG-Y Rev 1",
@@ -114,7 +118,7 @@ def export_active(window):
                                    token=token,progress=progress)
             if kind=='Acoustic display PNG':return export_profile_png(p,path,palette_name=pal,display_levels=levels,inverse=inverse,token=token)
             if kind.startswith('GPS'):return export_track(p,path,source_crs=source,source_crs_origin=origin,token=token)
-            plan=project_sidevu(p,target_crs=target.strip(),source_crs=source,source_crs_origin=origin,resolution=resolution,catalog=catalog,token=token,progress=progress)
+            plan=project_sidevu(p,target_crs=target.strip(),source_crs=source,source_crs_origin=origin,resolution=resolution,catalog=catalog,token=token,progress=progress,depth_grid=depth_grid)
             return export_plan(plan,path,palette_name=pal,inverse=inverse,token=token)
         dialog=ExportDialog(job,window)
         try:result=dialog.execute()
