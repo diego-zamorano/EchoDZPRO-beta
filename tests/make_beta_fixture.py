@@ -1,7 +1,7 @@
 """Build a portable, synthetic project for independent Windows acceptance."""
 from pathlib import Path
 import sys
-import shutil
+from echodzpro import __version__
 import numpy as np
 from test_rsd_index import fields, head, v, u
 from echodzpro.readers.rsd_project import import_many, reopen_rsd
@@ -9,9 +9,17 @@ from echodzpro.projects import save_project
 
 
 def make(folder):
+    if not folder.name.isascii() or not folder.name.isalnum():
+        raise ValueError("Use an alphanumeric demo folder name for Windows batch files.")
     folder.mkdir()
     for name in ("Comprobar.bat", "LEEME.txt"):
-        shutil.copyfile(Path(__file__).parent / "beta048" / name, folder / name)
+        template = (Path(__file__).parent / "beta048" / name).read_text(encoding="utf8")
+        text = template.replace("Demo048", folder.name).replace("v0.48", "v"+__version__)
+        text = text.replace("Extrae la beta completa. Extrae este ZIP dentro de la carpeta que contiene",
+                            "Extrae el ZIP completo y localiza la carpeta que contiene")
+        if name == "LEEME.txt":
+            text += "\nEn Synthetic.RSD abre View > Compare RSD channels y mueve el cursor sobre el perfil. Comprueba que se muestran cuatro canales.\n"
+        (folder / name).write_text(text,encoding="utf8",newline="\r\n")
     rsd, txt = folder / "Synthetic.RSD", folder / "Reflector.txt"
     samples = np.arange(256)
     with rsd.open("wb") as acoustic, txt.open("w",encoding="ascii") as seismic:

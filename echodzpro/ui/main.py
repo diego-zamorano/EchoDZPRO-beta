@@ -1398,6 +1398,11 @@ def run(smoke=False):
             try:
                 if not w.isMaximized() or w.plot.grab().isNull() or len(w.session.entries)!=5:
                     raise RuntimeError("Main window smoke failed")
+                w.actions["compare_rsd"].trigger()
+                if not w.comparison.isVisible() or w.comparison.grab().isNull():
+                    raise RuntimeError("RSD comparison window failed")
+                w.comparison.close()
+                print("RSD comparison window OK", flush=True)
                 if not w.close() or w.isVisible():
                     raise RuntimeError("Window did not close")
                 print("GUI smoke OK",flush=True)

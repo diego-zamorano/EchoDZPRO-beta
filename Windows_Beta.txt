@@ -1,4 +1,4 @@
-EchoDZPRO 0.48 - Windows x64 beta
+EchoDZPRO 0.49 - Windows x64 - 2D release candidate for evaluation
 
 Extract the complete ZIP to a writable local folder. Keep _internal beside
 EchoDZPRO.exe. Open EchoDZPRO.exe to start. No separate Python installation

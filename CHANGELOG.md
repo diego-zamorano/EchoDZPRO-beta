@@ -1,3 +1,7 @@
+# EchoDZPRO v0.49 RC1
+
+Reorder recordings with undo and redo, save portable seismic filter presets, compare the last visible filter at matched display levels, inspect RSD channels by clock and range and project SideVu with a transducer-relative depth grid. See docs/auditoria_v0_49.md for limitations. Extend the offline Windows checks to cover presets, depth grids and the RSD comparison window.
+
 # EchoDZPRO v0.48 beta
 
 Use a dedicated Windows build environment. Include projection data, raster drivers, UI resources and dependency notices. Verify the packaged runtime with an isolated search path, a synthetic band-pass, a projection control, GeoTIFF readback and a Qt window cycle.

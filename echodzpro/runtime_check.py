@@ -26,3 +26,28 @@ def check_runtime():
                     or not np.array_equal(src.read(1), signal)):
                 raise RuntimeError("GeoTIFF round trip failed")
     print("Band-pass, UTM 18S and GeoTIFF OK")
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import rasterio
+    from pyproj import CRS
+    from echodzpro import filter_presets
+    from echodzpro.bathymetry import load_depth_grid
+    from echodzpro.processing import Stack, Operation
+    from echodzpro.readers.io import CancellationToken
+    with TemporaryDirectory(prefix="EchoDZPRO check ") as folder:
+        preset = Path(folder) / "test.efilters.json"
+        stack = Stack().add(Operation.FFT_BP, (100, 700, 10))
+        preset.write_bytes(filter_presets.encode(stack))
+        if filter_presets.read(preset) != stack:
+            raise RuntimeError("Filter preset round trip failed")
+        path = Path(folder) / "depth.tif"
+        with rasterio.open(path, "w", driver="GTiff", width=2, height=1, count=1,
+                           crs="EPSG:32718", transform=transform, dtype="float32", nodata=-1) as dst:
+            dst.write(np.array([[3, -1]], dtype="float32"), 1)
+            dst.set_band_unit(1, "m")
+            dst.update_tags(DEPTH_REFERENCE="TRANSDUCER")
+        grid = load_depth_grid(path, CRS.from_epsg(32718), CancellationToken())
+        depths = grid.depth(x + np.array([.5, 1.5, 2.5]), np.full(3, y-.5))
+        if not np.array_equal(depths, [3, np.nan, np.nan], equal_nan=True):
+            raise RuntimeError("Bathymetry coverage check failed")
+    print("Filter preset and bathymetry OK")

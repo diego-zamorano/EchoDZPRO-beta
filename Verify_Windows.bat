@@ -12,6 +12,8 @@ for %%A in (--version --check --smoke-gui) do (
     if errorlevel 1 goto fail
 )
 findstr /C:"Band-pass, UTM 18S and GeoTIFF OK" "%REPORT%" >nul || goto fail
+findstr /C:"Filter preset and bathymetry OK" "%REPORT%" >nul || goto fail
+findstr /C:"RSD comparison window OK" "%REPORT%" >nul || goto fail
 findstr /C:"GUI smoke OK" "%REPORT%" >nul || goto fail
 echo PASS >> "%REPORT%"
 type "%REPORT%"
