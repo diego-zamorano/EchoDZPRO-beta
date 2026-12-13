@@ -7,6 +7,7 @@ from echodzpro.trace_qc import Selection, QC
 from echodzpro import filters1d, gains, spatial, migration
 from echodzpro.domain import Modality
 from .icons import tool_icon
+from .qt_filter_form import parameters
 
 class ProcessingPanel:
     def __init__(self, widget, layout, window):
@@ -33,15 +34,15 @@ class ProcessingPanel:
             self.buttons[key]=b
             return b
         add=button("add","Add processing layer",lambda:None)
-        menu=QMenu(add)
-        self.filter_menu=menu.addMenu("1D-Filter")
+        menu=self.menu=QMenu("P&rocessing",window)
+        self.filter_menu=menu.addMenu("1D Filter")
+        self.spatial_menu=menu.addMenu("2D Filter")
         self.gain_menu=menu.addMenu("Gain")
         self.horizon_menu = menu.addMenu("Horizon filters")
         self.horizon_menu.addAction("Flatten preview...", self.flatten_preview)
         self.qc_menu = menu.addMenu("Trace QC")
         for method in QC:
             self.qc_menu.addAction(method+"...", lambda checked=False,m=method:self.exclude(m))
-        self.spatial_menu = menu.addMenu("2D filters")
         self.migration_menu = menu.addMenu("Time migration")
         for op in Operation:
             if op in migration.PARAMS:
@@ -59,6 +60,8 @@ class ProcessingPanel:
             target.addAction("Gain (scalar)" if op is Operation.GAIN else str(op),lambda checked=False,o=op:self.add(o))
         menu.addSeparator()
         self.paste_action=menu.addAction("Paste filters from...",self.paste_filters)
+        # Keep submenu QAction wrappers alive in PySide6.
+        self.menu_actions=menu.actions()
         add.setMenu(menu)
         add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         button("rename","Edit layer parameter",self.edit)
@@ -152,6 +155,7 @@ class ProcessingPanel:
 
     def enable(self):
         h=self.history(); l=self.selected()
+        self.menu.setEnabled(h is not None)
         self.buttons["add"].setEnabled(h is not None)
         p=self.profile()
         seismic=p is not None and p.modality is Modality.SEISMICS
@@ -206,13 +210,9 @@ class ProcessingPanel:
                 except ValueError:initial=module.defaults(op,fs,p.shape[0])
             if op==gains.HORIZONTAL:gains.profile_distance(p)
             lo,hi=gains.BOUNDS[op] if op in gains.PARAMS else ((0.,)*len(initial),(1e12,)*len(initial))
-            values=[]
-            for label,v,a,b in zip(PARAMS[op],initial,lo,hi):
-                value,ok=QInputDialog.getDouble(self.window,str(op),f"{label}  |  Nyquist: {fs/2:g} Hz",v,a,b,6)
-                if not ok:return None
-                values.append(value)
-            module.validate(op,values,fs,p.shape[0])
-            return tuple(values)
+            return parameters(self.window,op,list(zip(PARAMS[op],initial,lo,hi)),
+                              f"Sample rate {fs:g} Hz   |   Nyquist {fs/2:g} Hz",
+                              lambda values:module.validate(op,values,fs,p.shape[0]))
         except (ValueError,TypeError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
             return None
@@ -221,18 +221,18 @@ class ProcessingPanel:
         from PySide6.QtWidgets import QMessageBox
         p = self.profile()
         if p is None or p.modality is not Modality.SEISMICS:return
-        example = None
+        fields=[]
         if method in ("Similar waveform","Exclude record"):
-            example, ok = QInputDialog.getInt(self.window, method, "Trace position (0-based)", 0, 0, p.shape[1]-1)
-            if not ok:return
-        threshold = 0.
+            fields.append(("Trace position (0-based)",0,0,p.shape[1]-1,int))
         if method != "Exclude record":
             corr = method == "Similar waveform"
             label = {"Weak RMS":"Maximum RMS", "High RMS":"Minimum RMS",
                      "Clipping":"Absolute clipping threshold", "Similar waveform":"Minimum signed correlation"}[method]
-            threshold, ok = QInputDialog.getDouble(self.window, method, label+" | ORIGINAL",
-                                                   .95 if corr else 0.,0.,1. if corr else 1e12,6)
-            if not ok:return
+            fields.append((label,.95 if corr else 0.,0.,1. if corr else 1e12))
+        values=parameters(self.window,method,fields,"Trace QC | ORIGINAL")
+        if values is None:return
+        example=values[0] if method in ("Similar waveform","Exclude record") else None
+        threshold=values[-1] if method!="Exclude record" else 0.
         try:
             value = Selection.select(p,method,threshold,example)
         except ValueError as exc:
@@ -247,45 +247,34 @@ class ProcessingPanel:
         if answer == QMessageBox.StandardButton.Yes:
             self.command(lambda s:s.add(Operation.EXCLUDE,value),"Exclude traces")
 
-    def select_bottom(self):
-        horizons=self.window.session.active.catalog.horizons
-        options={f"P{h.id} {h.name}":h.id for h in horizons}
-        name,ok=QInputDialog.getItem(self.window,"Top Mute","Destination bottom horizon",
-                                     list(options),0,False)
-        return options[name] if ok else None
-
     def top_values(self,previous=None):
-        bottom=self.select_bottom()
-        if bottom is None:return None
-        shapes=["linear","exponential","cosine"]
-        shape,ok=QInputDialog.getItem(self.window,"Top Mute","Transition",shapes,
-                                      shapes.index(previous.shape) if previous else 1,False)
-        if not ok:return None
-        width,ok=QInputDialog.getDouble(self.window,"Top Mute","Transition width (ms)",
-                                        previous.taper if previous else 5.,0.,1e6,6)
-        if not ok:return None
-        return Frozen.capture(self.window.session.active.catalog,[bottom],width,shape=shape)
+        catalog=self.window.session.active.catalog
+        options={f"P{h.id} {h.name}":h.id for h in catalog.horizons}
+        shapes={k:k for k in ("linear","exponential","cosine")}
+        values=parameters(self.window,"Top Mute",[
+            ("Destination bottom horizon",options,previous.ids[0] if previous else next(iter(options))),
+            ("Transition",shapes,previous.shape if previous else "exponential"),
+            ("Transition width (ms)",previous.taper if previous else 5.,0.,1e6)])
+        if values is None:return
+        bottom,shape,width=values
+        return Frozen.capture(catalog,[bottom],width,shape=shape)
 
     def horizon_values(self, op):
         if op is Operation.TOP:return self.top_values()
-        catalog = self.window.session.active.catalog
-        ids = [self.window.session.selected_horizon.id]
+        catalog=self.window.session.active.catalog
+        ids=[self.window.session.selected_horizon.id]
+        fields=[]
         if op is Operation.BETWEEN:
-            options = {f"P{h.id} {h.name}":h.id for h in catalog.horizons if h.id != ids[0]}
-            if not options:
-                raise ValueError("Pick a second horizon first.")
-            name, ok = QInputDialog.getItem(self.window, "Keep interval", "Lower horizon", list(options), 0, False)
-            if not ok:return None
-            ids.append(options[name])
-        width = 0.
-        if op is Operation.BAND:
-            width, ok = QInputDialog.getDouble(self.window, str(op), "Half-width (ms)", 1., .000001, 1e6, 6)
-            if not ok:return None
-        taper, ok = QInputDialog.getDouble(self.window, str(op),
-            f"Freeze P{ids[0]} | Cosine taper (ms). Missing or crossed picks leave traces unchanged.",
-            0., 0., 1e6, 6)
-        if not ok:return None
-        return Frozen.capture(catalog, ids, taper, width)
+            options={f"P{h.id} {h.name}":h.id for h in catalog.horizons if h.id!=ids[0]}
+            if not options:raise ValueError("Pick a second horizon first.")
+            fields.append(("Lower horizon",options,next(iter(options))))
+        if op is Operation.BAND:fields.append(("Half-width (ms)",1.,.000001,1e6))
+        fields.append(("Cosine taper (ms)",0.,0.,1e6))
+        values=parameters(self.window,op,fields,
+                          f"Freeze P{ids[0]}. Missing or crossed picks leave traces unchanged.")
+        if values is None:return
+        if op is Operation.BETWEEN:ids.append(values[0])
+        return Frozen.capture(catalog,ids,values[-1],values[0] if op is Operation.BAND else 0.)
 
     def flatten_preview(self):
         import numpy as np
@@ -383,16 +372,17 @@ class ProcessingPanel:
         sources=self.paste_sources()
         if not sources:return
         names=[f"{e.path.name} [{e.id}]" for e in sources]
-        name,ok=QInputDialog.getItem(self.window,"Paste filters from","Select a source profile:",names,0,False)
-        if ok:
-            source=sources[names.index(name)]
-            bottom=None
-            if any(l.operation is Operation.TOP for l in source.processing.layers):
-                bottom=self.select_bottom()
-                if bottom is None:return
-            catalog=self.window.session.active.catalog
-            self.command(lambda s:s.paste(source.processing,destination=catalog,bottom_id=bottom),
-                         "Paste filters from "+source.path.name)
+        catalog=self.window.session.active.catalog
+        fields=[("Source profile",dict(zip(names,range(len(names)))),0)]
+        if any(l.operation is Operation.TOP for e in sources for l in e.processing.layers):
+            options={f"P{h.id} {h.name}":h.id for h in catalog.horizons}
+            fields.append(("Destination bottom (Top Mute only)",options,next(iter(options))))
+        values=parameters(self.window,"Paste filters",fields)
+        if values is None:return
+        source=sources[values[0]]
+        bottom=values[1] if any(l.operation is Operation.TOP for l in source.processing.layers) else None
+        self.command(lambda s:s.paste(source.processing,destination=catalog,bottom_id=bottom),
+                     "Paste filters from "+source.path.name)
 
     def properties(self,key):
         l=self.selected()

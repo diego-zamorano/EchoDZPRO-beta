@@ -549,7 +549,7 @@ def test_map_follow_cursor_and_compact_header(window,qtbot):
     m=window.track_plot
     assert m.follow and m.follow_button.isChecked()
     assert m.getAxis("left").labelText==m.getAxis("bottom").labelText==""
-    assert [a.text().replace("&","") for a in window.menuBar().actions()]==["File","Edit","View","Picking","Settings","Cut  Merge"]
+    assert [a.text().replace("&","") for a in window.menuBar().actions()]==["File","Edit","View","Picking","Settings","Processing","Cut  Merge"]
     left=window.workspace_splitter.widget(0)
     assert left.isAncestorOf(window.findChild(QWidget,"topBar"))
     assert not left.isAncestorOf(window.findChild(QWidget,"rightPanel"))
@@ -928,7 +928,7 @@ def test_frozen_horizon_gui(window,qtbot,monkeypatch):
     tool.select(8,1.25)
     qtbot.keyClick(window.plot, Qt.Key.Key_Return)
     data=window.plot.frame.data.copy()
-    monkeypatch.setattr(QInputDialog,"getDouble",lambda *a:(0.,True))
+    accept_filter(monkeypatch)
     panel.add(Operation.ABOVE)
     assert len(window.session.active.processing.layers)==1
     assert np.all(window.plot.frame.data[:8,:9]==0.)
@@ -947,7 +947,7 @@ def test_qc_spatial_undo(window,monkeypatch):
     assert not panel.spatial_menu.isEnabled() and not panel.qc_menu.isEnabled()
     window.profiles.setCurrentRow(4)
     original=window.plot.frame.data.copy()
-    monkeypatch.setattr(QInputDialog,"getInt",lambda *args:(1,True))
+    accept_filter(monkeypatch,1)
     monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Yes)
     panel.exclude("Exclude record")
     assert np.isnan(window.plot.frame.data[:,1]).all()
@@ -1006,7 +1006,7 @@ def test_deconvolution_undo(window,monkeypatch):
     assert not panel.filter_menu.isEnabled()
     window.profiles.setCurrentRow(4)
     original=window.plot.frame.data.copy()
-    monkeypatch.setattr(QInputDialog,"getDouble",lambda *args:(args[3],True))
+    accept_filter(monkeypatch)
     for op in (Operation.SPIKE,Operation.PREDICT):
         panel.add(op)
         assert not np.array_equal(original,window.plot.frame.data)
@@ -1081,7 +1081,7 @@ def test_top_mute_frozen_undo(window,qtbot,monkeypatch):
     qtbot.keyClick(window.plot,Qt.Key.Key_Return)
     original=window.plot.frame.data.copy()
     monkeypatch.setattr(QInputDialog,"getItem",lambda *a:(a[3][a[4]],True))
-    monkeypatch.setattr(QInputDialog,"getDouble",lambda *a:(1.,True))
+    accept_filter(monkeypatch,1)
     window.processing_panel.add(Operation.TOP)
     layer=window.session.active.processing.layers[-1]
     assert layer.value.shape=="exponential"
@@ -1102,3 +1102,38 @@ def test_seismic_export_dialog(window,tmp_path,monkeypatch):
     monkeypatch.setattr(QMessageBox,"warning",lambda *a:errors.append(a[-1]))
     window.actions["export"].trigger()
     assert not errors and dest.exists(),errors
+
+
+def accept_filter(monkeypatch,value=None):
+    from PySide6.QtWidgets import QDialog,QDialogButtonBox,QAbstractSpinBox
+    def run(d):
+        if value is not None:d.findChild(QAbstractSpinBox).setValue(value)
+        d.findChild(QDialogButtonBox).button(QDialogButtonBox.Apply).click()
+        return d.result()
+    monkeypatch.setattr(QDialog,"exec",run)
+
+
+def test_processing_sheet(window,monkeypatch):
+    from PySide6.QtWidgets import QDialog,QDialogButtonBox,QDoubleSpinBox,QSpinBox
+    window.open_demo()
+    window.profiles.setCurrentRow(4)
+    menu=window.menuBar().actions()[5].menu()
+    assert [a.text() for a in menu.actions()[:2]]==["1D Filter","2D Filter"]
+    action=next(a for a in menu.actions()[0].menu().actions() if a.text()=="Butterworth Band-pass")
+    def run(d):
+        boxes=d.findChildren(QDoubleSpinBox)
+        assert len(boxes)==2 and d.findChild(QSpinBox).value()==4
+        apply=d.findChild(QDialogButtonBox).button(QDialogButtonBox.Apply)
+        boxes[0].setValue(boxes[1].value())
+        apply.click()
+        assert not d.result()
+        boxes[0].setValue(boxes[1].value()/2)
+        apply.click()
+        return d.result()
+    monkeypatch.setattr(QDialog,"exec",run)
+    action.trigger()
+    layer,=window.session.active.processing.layers
+    assert layer.value[0]==layer.value[1]/2
+    monkeypatch.setattr(QDialog,"exec",lambda d:0)
+    action.trigger()
+    assert len(window.session.active.processing.layers)==1

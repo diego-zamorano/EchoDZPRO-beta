@@ -1,3 +1,7 @@
+# EchoDZPRO v0.40.1 - Processing
+
+Use Processing beside Settings to add filters. Choose 1D Filter or 2D Filter on seismic profiles. Review all parameters together, then Apply or Cancel. Layers keeps the processing history and editing controls.
+
 # EchoDZPRO v0.40 - Exportaciones SEG-Y y GIS
 
 Exporta SEG-Y original o filtrado, PNG de la grilla nativa e interpretaciones CSV, MAT, SHP y KMZ. Ver limitaciones en docs/validacion_v0_40.md.
