@@ -74,3 +74,31 @@ def test_budget_reordering_preserves_selector_order(tmp_path):
     path=write(tmp_path,head()+record(11,2,ns=16,width=3)+record(20,1,ns=64))
     result=import_rsd(path,max_profile_bytes=1550)
     assert [e.profile.source.stream for e in result.project.entries]==["rsd:11:2","rsd:20:1"]
+
+def test_channel_comparison(tmp_path, qtbot):
+    from echodzpro.ui.main import MainWindow
+    from echodzpro.ui.qt_compare import reading, index_clock
+    records = [record(ch, beam, ns=4, width=3, tick=t, extra=metadata())
+               for ch, beam, ticks in [(11,2,[1,2,2,5]), (13,3,[1,3,6])] for t in ticks]
+    project = import_rsd(write(tmp_path,head()+b"".join(records))).project
+    a,b = [e.profile for e in project.entries]
+    assert reading(a,index_clock(a),2.,1.) == "Ambiguous clock"
+    assert reading(b,index_clock(b),2.,1.) == "Ambiguous clock"
+    assert reading(b,index_clock(b),5.,1.).startswith("Nearest +1 ms")
+    assert "Outside range" in reading(b,index_clock(b),3.,100.)
+    assert "Outside clock" in reading(b,index_clock(b),9.,1.)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.session.attach(project)
+    window.actions["compare_rsd"].trigger()
+    window.plot.set_profile(a)
+    from PySide6.QtCore import QPointF
+    window.show()
+    qtbot.waitExposed(window)
+    point = window.plot.getViewBox().mapViewToScene(QPointF(-float(a.ping_depth.start[0])-.01,0))
+    window.plot._cursor(point)
+    assert window.comparison.text().count("Exact | Ping 1") == 2
+    assert "256 provisional legacy word" in window.comparison.text()
+    window.plot.set_profile(b)
+    assert window.comparison.channels is None
+    window.comparison.close()

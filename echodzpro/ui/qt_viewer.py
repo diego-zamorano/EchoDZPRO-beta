@@ -25,6 +25,8 @@ class MappedAxis(pg.AxisItem):
 
 class ProfilePlot(pg.PlotWidget):
     trace_hovered=Signal(object)
+    sample_inspected=Signal(object, int, int)
+    profile_reset=Signal()
     def __init__(self, parent=None):
         super().__init__(parent=parent,background="k",axisItems={k:MappedAxis(k) for k in ("bottom","right")})
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -113,8 +115,11 @@ class ProfilePlot(pg.PlotWidget):
         profile=native[0] if native is not None else self.profile
         v=(native[1:] if native is not None else None) if self.pair is not None else native_value(profile,self.display_geometry,p.x(),p.y())
         if v is None:
+            self.sample_inspected.emit(None,0,0)
             self.value_notice.setText("");self.value_notice.setToolTip(""); return
         j,i,raw,bottom=v
+        if profile.modality is not Modality.SEISMICS:
+            self.sample_inspected.emit(profile,j,i)
         extra="" if bottom is None else f" | Recorded bottom: {bottom:.2f} m"
         if self.pair is not None:extra+=(" | Port" if profile is self.pair.port else " | Starboard")
         if profile.modality is Modality.SEISMICS:
@@ -229,6 +234,7 @@ class ProfilePlot(pg.PlotWidget):
 
     def set_profile(self,p,label="",viewport=None,processing=None,pair=None):
         self._timer.stop()
+        self.profile_reset.emit()
         self.trace_hovered.emit(None)
         self.measurement.clear()
         self.picking_tool.clear()
@@ -401,6 +407,7 @@ class ProfilePlot(pg.PlotWidget):
 
     def stop(self):
         self._timer.stop()
+        self.profile_reset.emit()
         self.trace_hovered.emit(None)
         self.measurement.clear()
         self.picking_tool.clear()

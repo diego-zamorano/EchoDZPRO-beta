@@ -237,6 +237,11 @@ class MainWindow(QMainWindow):
         file = self.menuBar().addMenu("&File")
         edit = self.menuBar().addMenu("&Edit")
         view = self.menuBar().addMenu("&View")
+        from .qt_compare import ChannelComparison
+        self.comparison = ChannelComparison(self)
+        self.plot.sample_inspected.connect(self.comparison.inspect_sample)
+        self.plot.profile_reset.connect(self.comparison.reset)
+        self._action("compare_rsd", "Compare RSD channels", self.comparison.show, view)
         picking = self.menuBar().addMenu("&Picking")
         # Measurement tools live only in the left sidebar.
         settings = self.menuBar().addMenu("&Settings")
