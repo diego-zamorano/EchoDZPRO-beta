@@ -1,6 +1,7 @@
 """Versioned JSON project manifests. No code execution or embedded amplitudes."""
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
@@ -8,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 import numpy as np
+from echodzpro.airborne_surface import SurfaceReference
 from echodzpro.domain import Profile, SourceIdentity, TraceKey, Modality
 from echodzpro.domain.identity import index, text
 from echodzpro.picking import PickingCatalog, Horizon, Pick, Role
@@ -17,6 +19,7 @@ from .model import Entry, Project
 from echodzpro.processing import Stack
 
 SCHEMA = 2
+SURFACE_SCHEMA = 7
 MAX_MANIFEST_BYTES = 64 * 1024**2
 
 
@@ -162,6 +165,44 @@ def verify_source(path, digest, checked, token=None):
     return p
 
 
+def dump_surface_reference(entry):
+    reference = entry.surface_reference
+    source = entry.profile.source
+    result = dict(
+        sha256=source.sha256, stream=source.stream, unit="ns", reference="instrument",
+        picks=[[key.record, None if math.isnan(value) else float(value)]
+               for key, value in zip(reference.trace_keys, reference.surface_ns, strict=True)],
+    )
+    if entry.surface_csv_sha256 is not None:
+        result["csv_sha256"] = entry.surface_csv_sha256
+    return result
+
+
+def load_surface_reference(profile, obj):
+    fields(obj, "sha256", "stream", "unit", "reference", "picks",
+           *(("csv_sha256",) if isinstance(obj, dict) and "csv_sha256" in obj else ()))
+    source = SourceIdentity(obj["sha256"], obj["stream"])
+    if source != profile.source:
+        raise ProjectError("Surface reference belongs to a different source stream.")
+    if (obj["unit"], obj["reference"]) != ("ns", "instrument"):
+        raise ProjectError("Surface reference requires instrument time in nanoseconds.")
+    picks = obj["picks"]
+    if not isinstance(picks, list) or len(picks) != profile.shape[1]:
+        raise ProjectError("Surface reference requires one pick entry per original trace.")
+    keys, values = [], []
+    for row in picks:
+        if not isinstance(row, list) or len(row) != 2:
+            raise ProjectError("Invalid surface pick record.")
+        record, value = row
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+            raise ProjectError("Surface pick time must be a finite number or null.")
+        keys.append(TraceKey(source, record))
+        values.append(float("nan") if value is None else float(value))
+    if "csv_sha256" in obj and not isinstance(obj["csv_sha256"], str):
+        raise ProjectError("Invalid surface CSV SHA-256.")
+    return dict(surface_reference=SurfaceReference(keys, values), surface_csv_sha256=obj.get("csv_sha256"))
+
+
 def save_project(project, path, *, token=None, progress=None):
     """Write manifest atomically in the target directory; preserve previous file on failure."""
     if not isinstance(project, Project):
@@ -201,6 +242,8 @@ def save_project(project, path, *, token=None, progress=None):
             rows[-1]["cut"]=project._cuts[e.id]
         if e.id in project._air_references:
             rows[-1]["air_reference"]=project._air_references[e.id].dump()
+        if e.surface_reference is not None:
+            rows[-1]["surface_reference"] = dump_surface_reference(e)
         if e.profile.source.stream in ("air:ad1","air:ad2"):
             rows[-1]["dat_metadata"] = dict(samples=e.profile.shape[0],
                 dt_ns=float(e.profile.sample_axes[0].values[1]))
@@ -227,6 +270,8 @@ def save_project(project, path, *, token=None, progress=None):
     if any("dat_metadata" in row for row in rows) or "annotations" in manifest:manifest["schema"]=4
     if project._cuts:manifest["schema"]=5
     if project._air_references:manifest["schema"]=6
+    if any("surface_reference" in row for row in rows):
+        manifest["schema"] = SURFACE_SCHEMA
     if progress:
         progress("Writing project...", len(entries), len(entries) + 1)
         token.check()
@@ -262,8 +307,12 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
     try:
         obj = json.loads(payload, object_pairs_hook=unique,
                          parse_constant=lambda x: (_ for _ in ()).throw(ProjectError("Nonfinite JSON value.")))
-        fields(obj,"format","schema","active","profiles", *(("annotations",) if isinstance(obj,dict) and obj.get("schema") in (4,5,6) and "annotations" in obj else ()), *(("rsd_crs","rsd_crs_origin") if isinstance(obj,dict) and (obj.get("schema")==3 or (obj.get("schema") in (4,5,6) and "rsd_crs" in obj)) else ()))
-        if obj["format"] != "EchoDZPRO" or type(obj["schema"]) is not int or obj["schema"] not in (1, SCHEMA, 3, 4, 5, 6):
+        schema = obj.get("schema") if isinstance(obj, dict) else None
+        fields(obj, "format", "schema", "active", "profiles",
+               *(("annotations",) if schema in (4,5,6,SURFACE_SCHEMA) and "annotations" in obj else ()),
+               *(("rsd_crs", "rsd_crs_origin")
+                 if schema == 3 or (schema in (4,5,6,SURFACE_SCHEMA) and "rsd_crs" in obj) else ()))
+        if obj["format"] != "EchoDZPRO" or type(schema) is not int or schema not in (1, SCHEMA, 3, 4, 5, 6, SURFACE_SCHEMA):
             raise ProjectError("Unsupported project schema.")
         if not isinstance(obj["profiles"], list) or not obj["profiles"]:
             raise ProjectError("Empty project.")
@@ -273,7 +322,13 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
             if not isinstance(row, dict):
                 raise ProjectError("Invalid profile record.")
             names=("id","path","relative","sha256","stream","modality","fingerprint","catalog")
-            fields(row, *names, *(("processing",) if obj["schema"]>=2 else ()), *(("dat_metadata",) if obj["schema"] in (4,5,6) and row.get("stream") in ("bubbles:dat","gpr:txt","air:ad1","air:ad2",*STREAMS) else ()), *(("cut",) if obj["schema"] in (5,6) and "cut" in row else ()), *(("air_reference",) if obj["schema"]==6 and "air_reference" in row else ()))
+            fields(row, *names,
+                   *(("processing",) if schema >= 2 else ()),
+                   *(("dat_metadata",) if schema in (4,5,6,SURFACE_SCHEMA) and row.get("stream") in
+                     ("bubbles:dat","gpr:txt","air:ad1","air:ad2",*STREAMS) else ()),
+                   *(("cut",) if schema in (5,6,SURFACE_SCHEMA) and "cut" in row else ()),
+                   *(("air_reference",) if schema in (6,SURFACE_SCHEMA) and "air_reference" in row else ()),
+                   *(("surface_reference",) if schema == SURFACE_SCHEMA and "surface_reference" in row else ()))
             id = text(row["id"], "Profile ID")
             if id in ids:
                 raise ProjectError("Duplicate profile ID.")
@@ -312,7 +367,9 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
             if fingerprint(profile) != row["fingerprint"]:
                 raise ProjectError("Reloaded profile differs from saved original.")
             catalog = load_catalog(profile, row["catalog"], legacy_radar=True)
-            entries.append(Entry(row["id"], source, profile, catalog, Stack.load(row["processing"]) if obj["schema"]>=2 else Stack()))
+            surface = load_surface_reference(profile, row["surface_reference"]) if "surface_reference" in row else {}
+            entries.append(Entry(row["id"], source, profile, catalog,
+                                 Stack.load(row["processing"]) if schema >= 2 else Stack(), **surface))
         # Recheck after decoding to catch source changes during load.
         checked = {}
         for e in entries:

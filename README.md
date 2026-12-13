@@ -1,4 +1,6 @@
-# EchoDZPRO v0.57
+# EchoDZPRO v0.57.1
+
+Load explicit per-trace surface times from CSV to view an airborne section relative to the surface. This uses a nearest-sample display and does not apply ReflexW delays. See docs/validacion_v0_57_1.md.
 
 Attach a verified trace-matched airborne navigation CSV via advanced import or the View menu. The airborne reference calculator uses explicitly supplied values and does not change the image. See docs/validacion_v0_57.md.
 

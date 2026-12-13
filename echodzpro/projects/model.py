@@ -1,7 +1,9 @@
 """Project state: independent original streams and their picking histories."""
 from dataclasses import dataclass, replace
 from pathlib import Path
-from echodzpro.domain import Profile, Modality
+import re
+from echodzpro.airborne_surface import SurfaceReference
+from echodzpro.domain import AxisKind, Profile, Modality
 from echodzpro.domain.identity import text
 from echodzpro.picking import PickingCatalog
 from .history import History
@@ -16,6 +18,8 @@ class Entry:
     profile: Profile
     catalog: PickingCatalog | None
     processing: Stack = Stack()
+    surface_reference: SurfaceReference | None = None
+    surface_csv_sha256: str | None = None
 
     def __post_init__(self):
         text(self.id, "Profile ID")
@@ -30,6 +34,23 @@ class Entry:
                 raise ValueError(f"{self.profile.modality} cannot contain picking.")
         elif not isinstance(self.catalog, PickingCatalog) or self.catalog.profile is not self.profile:
             raise ValueError("Picking catalog must belong to original profile.")
+        reference = self.surface_reference
+        digest = self.surface_csv_sha256
+        if reference is None:
+            if digest is not None:
+                raise ValueError("Surface CSV identity requires a surface reference.")
+            return
+        if not isinstance(reference, SurfaceReference):
+            raise TypeError("Expected SurfaceReference.")
+        if self.profile.modality is not Modality.AIRBORNE or not any(
+            axis.kind == AxisKind.TWO_WAY_TIME and axis.unit == "ns" for axis in self.profile.sample_axes
+        ):
+            raise ValueError("Surface reference requires an airborne profile with two-way time in nanoseconds.")
+        keys = reference.trace_keys
+        if len(keys) != self.profile.shape[1] or any(self.profile.position_of(key) is None for key in keys):
+            raise ValueError("Surface reference must identify every original trace of the airborne profile.")
+        if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("Invalid surface CSV SHA-256.")
 
     @classmethod
     def create(cls, id, path, profile):
@@ -124,6 +145,17 @@ class Project:
             raise ValueError("Unknown profile.")
         return self._air_references.get(id)
 
+    def surface_reference(self, id):
+        if id not in self._entries:
+            raise ValueError("Unknown profile.")
+        return self._entries[id].surface_reference
+
+    def set_surface_reference(self, id, reference, *, csv_sha256=None):
+        entry = self._entries.get(id)
+        if entry is None or entry.profile.modality is not Modality.AIRBORNE:
+            raise ValueError("Surface reference requires an airborne profile.")
+        self._entries[id] = replace(entry, surface_reference=reference, surface_csv_sha256=csv_sha256)
+
     def attach_airborne_navigation(self, id, path, *, token=None):
         """Attach an operator-confirmed trace-matched CSV to an open BIN profile."""
         from echodzpro.readers.airborne_navigation import prepare_airborne_navigation
@@ -215,5 +247,11 @@ class Project:
 
     @property
     def entries(self):
-        return tuple(Entry(e.id, e.path, e.profile, self._histories[e.id].current if e.id in self._histories else None, self._processing[e.id].current)
-                     for e in self._entries.values())
+        entries = []
+        for e in self._entries.values():
+            catalog = self._histories[e.id].current if e.id in self._histories else None
+            processing = self._processing[e.id].current
+            if catalog is not e.catalog or processing is not e.processing:
+                e = replace(e, catalog=catalog, processing=processing)
+            entries.append(e)
+        return tuple(entries)

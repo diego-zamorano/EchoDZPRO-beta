@@ -292,9 +292,11 @@ class TrackMap(pg.PlotWidget):
         tool=plot.annotation_tool
         if tool is None or plot.profile is None:return
         from .map_model import trace_at_cursor
+        from .viewer import geometry
+        mark_geometry=geometry(plot.profile) if plot.airborne_surface_active else plot.display_geometry
         for mark in tool.marks():
             if mark.kind=="brush":continue
-            ref=trace_at_cursor(plot.display_geometry,*mark.points[0],plot.pair,plot.profile)
+            ref=trace_at_cursor(mark_geometry,*mark.points[0],plot.pair,plot.profile)
             if ref is None:continue
             p,j=ref
             xy=track_point(self._profile_tracks.get(p.source),j)

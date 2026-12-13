@@ -45,6 +45,8 @@ class MainWindow(QMainWindow):
         self.history = SessionHistory()
         self._initial_layout = False
         self._rendered = None
+        self._surface_applied = None
+        self._surface_importing = False
         self._viewports = {}
         self._pair_cache = {}
         self._individual_sidevu = False
@@ -363,6 +365,9 @@ class MainWindow(QMainWindow):
         self._action("clear_annotations","Clear all annotations in this view...",self.clear_annotations,edit)
         self._action("gpr_display","GPR display settings...",self.configure_gpr_display,view)
         self._action("air_reference","Airborne reference and calculator...",self.configure_air_reference,view)
+        self._action("load_surface_csv","Load airborne surface CSV...",self.load_airborne_surface,view)
+        action=self._action("show_surface_relative","Surface-relative time",self._toggle_surface_relative,view,checkable=True)
+        action.setToolTip("CSV times are instrument times in ns; ReflexW delays are not applied. Display uses nearest-neighbour shifting.")
         self._action("air_navigation","Attach airborne navigation CSV...",self.attach_air_navigation,view)
         self._action("seismic_display","Seismic display settings...",self.configure_seismic_display,view)
         self._action("auto_contrast","Auto contrast (visible interval)",self.plot.auto_contrast,view)
@@ -620,6 +625,86 @@ class MainWindow(QMainWindow):
         if settings is not None:
             self.plot.set_radar_display(settings)
 
+    def load_airborne_surface(self):
+        active=self.session.active
+        project=self.session.project
+        if active is None or project is None or self.session.demo or str(active.profile.modality)!="Airborne radar":return
+        path,_=QFileDialog.getOpenFileName(self,"Load airborne surface CSV","","CSV files (*.csv)")
+        if not path:return
+        from .qt_airborne_surface import SurfaceImportDialog
+        dialog=SurfaceImportDialog(path,active.profile,self)
+        try:
+            reference,digest=dialog.execute()
+            current=self.session.active
+            if (self.session.project is not project or current is None or current.id!=active.id
+                    or current.profile is not active.profile or self.session.demo):
+                self.statusBar().showMessage("Surface import discarded: session changed.")
+                return
+            previous=next(entry for entry in project.entries if entry.id==active.id)
+            old_dirty=self._dirty
+            action=self.actions["show_surface_relative"]
+            old_checked=action.isChecked()
+            old_enabled=action.isEnabled()
+            old_reference=previous.surface_reference if self.plot.airborne_surface_active else None
+            old_view=tuple(tuple(axis) for axis in self.plot.getViewBox().viewRange())
+            old_applied=self._surface_applied
+            try:
+                project.set_surface_reference(active.id,reference,csv_sha256=digest)
+                action.setChecked(True)
+                self._surface_importing=True
+                try:self.refresh()
+                finally:self._surface_importing=False
+            except Exception:
+                project.set_surface_reference(active.id,previous.surface_reference,
+                                              csv_sha256=previous.surface_csv_sha256)
+                self._dirty=old_dirty
+                with QSignalBlocker(action):
+                    action.setChecked(old_checked)
+                    action.setEnabled(old_enabled)
+                try:
+                    self.plot.set_airborne_surface_reference(old_reference)
+                    self.plot._set_range(old_view)
+                    self._refresh_actions()
+                    self._sync_annotation_view()
+                finally:
+                    self._surface_applied=old_applied
+                raise
+            self._dirty=True
+            self.statusBar().showMessage("Surface CSV loaded (instrument ns; no ReflexW delays applied).")
+        except Cancelled:self.statusBar().showMessage("Surface import cancelled; no changes.")
+        except Exception as exc:QMessageBox.warning(self,"Surface import failed",str(exc))
+        finally:dialog.deleteLater()
+
+    def _toggle_surface_relative(self,checked):
+        try:
+            self._sync_surface_reference()
+            self._refresh_actions()
+            self._sync_annotation_view()
+        except Exception as exc:
+            with QSignalBlocker(self.actions["show_surface_relative"]):
+                self.actions["show_surface_relative"].setChecked(not checked)
+            QMessageBox.warning(self,"Surface display",str(exc))
+
+    def _sync_surface_reference(self):
+        active=self.session.active
+        project=self.session.project
+        reference=None
+        if (active is not None and project is not None and str(active.profile.modality)=="Airborne radar"
+                and self.actions["show_surface_relative"].isChecked()):
+            reference=project.surface_reference(active.id)
+        state=(active.profile if active else None,reference)
+        if self._surface_applied != state or bool(reference) != self.plot.airborne_surface_active:
+            self.plot.set_airborne_surface_reference(reference)
+            self._surface_applied=state
+
+    def _sync_annotation_view(self):
+        tool=self.plot.annotation_tool
+        if self.plot.airborne_surface_active:
+            tool.clear()
+            for item in tool.items:item.hide()
+        else:
+            tool.refresh()
+
     def configure_air_reference(self):
         active=self.session.active
         if active is None or str(active.profile.modality)!="Airborne radar":
@@ -740,6 +825,7 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Cancel)==QMessageBox.StandardButton.Discard
 
     def attach_project(self,project,*,metadata=(),demo=False):
+        self.actions["show_surface_relative"].setChecked(False)
         self.session.attach(project,metadata=metadata,demo=demo)
         self.recovery.reset()
         self.history.clear()
@@ -1277,6 +1363,9 @@ class MainWindow(QMainWindow):
         metric=bool(axis and axis.label.startswith(("Acoustic range (","Slant range (","Depth (")) and str(p.modality)!="Seismics")
         self.actions["gpr_display"].setEnabled(p is not None and str(p.modality)=="GPR")
         self.actions["air_reference"].setEnabled(p is not None and str(p.modality)=="Airborne radar")
+        airborne=p is not None and str(p.modality)=="Airborne radar"
+        self.actions["load_surface_csv"].setEnabled(airborne and not self.session.demo)
+        self.actions["show_surface_relative"].setEnabled(bool(airborne and self.session.project and self.session.project.surface_reference(active.id)))
         self.actions["air_navigation"].setEnabled(p is not None and str(p.modality)=="Airborne radar" and p.coordinates is None and not self.session.demo)
         self.actions["seismic_display"].setEnabled(p is not None and str(p.modality)=="Seismics")
         self.actions["auto_contrast"].setEnabled(p is not None)
@@ -1285,12 +1374,15 @@ class MainWindow(QMainWindow):
         from .seismic_display import time_factor
         seismic=bool(p is not None and str(p.modality)=="Seismics" and time_factor(g) is not None)
         self.actions["multiples"].setEnabled(seismic and active.catalog is not None)
-        self.actions["clear_annotations"].setEnabled(p is not None)
+        surface_view=bool(airborne and self.actions["show_surface_relative"].isChecked()
+                          and self.session.project and self.session.project.surface_reference(active.id))
+        self.actions["clear_annotations"].setEnabled(p is not None and not surface_view)
         self.actions["measure_ab"].setEnabled(metric or seismic)
         self.actions["measure_depth"].setEnabled((metric and not side) or seismic)
         self.actions["measure_shadow"].setEnabled(metric and side and p.ping_depth is not None)
         self.actions["measure_clear"].setEnabled(p is not None)
-        for key in ("brush","annotation_erase","poi","waypoint","capture"):self.actions[key].setEnabled(p is not None)
+        for key in ("brush","annotation_erase","poi","waypoint"):self.actions[key].setEnabled(p is not None and not surface_view)
+        self.actions["capture"].setEnabled(p is not None)
         for key in ("save_picking","load_picking","export_picking"):
             self.actions[key].setEnabled(active is not None and active.catalog is not None)
         self.actions["export"].setEnabled(p is not None and not p.source.stream.startswith("air:"))
@@ -1384,7 +1476,10 @@ class MainWindow(QMainWindow):
         if p is not self._rendered or pair is not self.plot.pair:
             previous=self._rendered
             oldg=self.plot.display_geometry
-            oldrange=self.plot.getViewBox().viewRange()
+            oldrange=self.plot.instrument_viewport() if self.plot.airborne_surface_active else self.plot.getViewBox().viewRange()
+            if self.plot.airborne_surface_active and previous is not None:
+                from .viewer import geometry
+                oldg=geometry(previous)
             if previous is not None and p is not None and any(e.profile is previous for e in self.session.entries):
                 self._viewports[(previous.source,self.plot.pair is not None)]=oldrange
             viewport=self._viewports.get((p.source,pair is not None)) if p is not None else None
@@ -1419,9 +1514,17 @@ class MainWindow(QMainWindow):
                 self.plot._distance,self.plot._distance_note = cumulative_distance(p,source_crs)
                 self.plot._axis_signature = None
                 self.plot._update_axes()
+        try:self._sync_surface_reference()
+        except Exception as exc:
+            if self._surface_importing:raise
+            with QSignalBlocker(self.actions["show_surface_relative"]):
+                self.actions["show_surface_relative"].setChecked(False)
+            self._sync_surface_reference()
+            self._refresh_actions()
+            self.statusBar().showMessage("Surface display unavailable: "+str(exc))
         self.plot.set_catalog(active.catalog if active else None)
         self.plot.picking_tool.refresh(active.catalog if active else None)
-        self.plot.annotation_tool.refresh()
+        self._sync_annotation_view()
         self._refresh_track(p)
         self._sync_slider()
         self._align_map()

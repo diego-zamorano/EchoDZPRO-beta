@@ -1,6 +1,7 @@
 """Thin Qt adapter for the tested viewport model."""
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QRectF, Signal
+from .airborne_surface_render import AirborneSurfaceView
 from .radar_display import RadarDisplay
 from .sidevu import RAW3, display_counts
 from .viewer import TracePreviewCache
@@ -46,6 +47,9 @@ class ProfilePlot(pg.PlotWidget):
         self.pair=None
         self.processing=None
         self.display_geometry=None
+        self._surface_view=None
+        self._instrument_viewport=None
+        self._overview=None
         self._levels=(0.,1.)
         self._busy=False
         self.frame=None
@@ -111,12 +115,22 @@ class ProfilePlot(pg.PlotWidget):
             if self.value_notice is not None:self.value_notice.setText("");self.value_notice.setToolTip("")
             return
         p=vb.mapSceneToView(point)
+        surface=self._surface_view
         from .map_model import trace_at_cursor
-        self.trace_hovered.emit(trace_at_cursor(self.display_geometry,p.x(),p.y(),self.pair,self.profile))
+        if surface is not None:
+            trace=surface.trace_at(p.x(),p.y(),self.frame) if self.frame is not None else None
+            self.trace_hovered.emit(None if trace is None else (self.profile, trace))
+        else:
+            self.trace_hovered.emit(trace_at_cursor(self.display_geometry,p.x(),p.y(),self.pair,self.profile))
         if self.value_notice is None:return
         native=self.pair.point(p.x(),p.y()) if self.pair is not None else None
         profile=native[0] if native is not None else self.profile
-        v=(native[1:] if native is not None else None) if self.pair is not None else native_value(profile,self.display_geometry,p.x(),p.y())
+        if surface is not None:
+            v=surface.native_value(p.x(),p.y(),self.frame) if self.frame is not None else None
+        elif self.pair is not None:
+            v=native[1:] if native is not None else None
+        else:
+            v=native_value(profile,self.display_geometry,p.x(),p.y())
         if v is None:
             self.sample_inspected.emit(None,0,0)
             self.value_notice.setText("");self.value_notice.setToolTip(""); return
@@ -132,6 +146,8 @@ class ProfilePlot(pg.PlotWidget):
         elif profile.modality is Modality.AIRBORNE:
             t = profile.sample_axes[0].values[i]
             msg = f"Trace {profile.record_ids[j]} | Sample {i+1} | Instrument time {t:g} ns | Raw: {raw:.9g}"
+            if surface is not None:
+                msg += f" | Surface-relative TWT {surface.relative_time(j, t):g} ns"
             self.value_notice.setText(msg)
             self.value_notice.setToolTip(msg)
         elif profile.modality is Modality.GPR:
@@ -171,20 +187,29 @@ class ProfilePlot(pg.PlotWidget):
             bounds = self.getViewBox().viewRect()
             if self.frame is None or not QRectF(*self.frame.rect).normalized().contains(bounds):
                 if self._overview is None:
-                    self._overview = (self.pair.frame(processing=self.processing) if self.pair is not None
-                                      else render_frame(self.profile, self.display_geometry,
-                                                        processing=self.processing, preview_cache=self._preview_cache))
+                    self._overview = self._frame_for()
                 if self.frame is not self._overview and self._overview is not None:
                     self.frame = self._overview
                     self._paint(self.frame)
             if not self._timer.isActive():
                 self._timer.start()
 
+    def _frame_for(self, viewport=None):
+        if self._surface_view is not None:
+            return self._surface_view.render(viewport)
+        if self.pair is not None:
+            return self.pair.frame(viewport, processing=self.processing)
+        return render_frame(self.profile, self.display_geometry, viewport,
+                            processing=self.processing, preview_cache=self._preview_cache)
+
     def _render(self):
         if self.profile is None or self._busy:
             return
+        self._draw_viewport()
+
+    def _draw_viewport(self):
         ranges=self.getViewBox().viewRange()
-        self.frame=self.pair.frame(ranges,processing=self.processing) if self.pair is not None else render_frame(self.profile,self.display_geometry,ranges,processing=self.processing,preview_cache=self._preview_cache)
+        self.frame=self._frame_for(ranges)
         if self.frame is None:
             self.image.clear()
         else:
@@ -192,7 +217,14 @@ class ProfilePlot(pg.PlotWidget):
         self._update_axes()
         if self.notice is not None:
             suffix=" | Reduced-resolution viewport preview" if self.frame and self.frame.reduced else ""
-            self.notice.setText(self._base_notice+suffix)
+            reference=" | Surface-relative display" if self.airborne_surface_active else ""
+            coverage = ""
+            if self._surface_view is not None:
+                if not self._surface_view.has_picks:
+                    coverage = " | No surface picks in this profile"
+                elif self.frame is not None and self.frame.reduced and not np.isfinite(self.frame.data).any():
+                    coverage = " | Surface picks exist, but this preview shows no valid samples"
+            self.notice.setText(self._base_notice+reference+suffix+coverage)
 
     def _paint(self,frame):
         data=-frame.data if self.profile.modality is Modality.SEISMICS and self.seismic_display.reverse_polarity else frame.data
@@ -304,6 +336,73 @@ class ProfilePlot(pg.PlotWidget):
         self._display_states.clear()
         self._radar_states.clear()
 
+    @property
+    def airborne_surface_active(self):
+        return self._surface_view is not None
+
+    def instrument_viewport(self):
+        """Return the viewport in effect before entering surface-relative mode."""
+        if self._instrument_viewport is not None:
+            return self._instrument_viewport
+        return tuple(tuple(axis) for axis in self.getViewBox().viewRange())
+
+    def set_airborne_surface_reference(self, reference):
+        """Show the explicit per-trace surface reference, or restore instrument time."""
+        current = self._surface_view.reference if self.airborne_surface_active else None
+        if reference is current:
+            return
+        surface = None if reference is None else AirborneSurfaceView(self.profile, reference)
+        g = geometry(self.profile) if surface is None else surface.geometry
+        instrument = self.instrument_viewport()
+        viewport = instrument if surface is None else (instrument[0], g.y.bounds)
+        previous_surface = self._surface_view
+        previous_instrument = self._instrument_viewport
+        previous_geometry = self.display_geometry
+        previous_viewport = self.getViewBox().viewRange()
+        previous_frame, previous_overview = self.frame, self._overview
+        previous_image, previous_transform = self.image.image, self.image.transform()
+        previous_notice = self.notice.text() if self.notice is not None else None
+        timer_active = self._timer.isActive()
+        self._timer.stop()
+        previous_busy = self._busy
+        self._busy = True
+        try:
+            self._surface_view = surface
+            self._instrument_viewport = instrument if surface is not None else None
+            self.display_geometry = g
+            self.frame = self._overview = None
+            self.setLabel("left", g.y.label)
+            self._set_limits(g)
+            self._set_range(viewport)
+            self._draw_viewport()
+        except Exception:
+            self._surface_view = previous_surface
+            self._instrument_viewport = previous_instrument
+            self.display_geometry = previous_geometry
+            self.frame, self._overview = previous_frame, previous_overview
+            self.setLabel("left", previous_geometry.y.label)
+            self._set_limits(previous_geometry)
+            self._set_range(previous_viewport)
+            # Painting may have changed the image before raising.
+            if previous_image is None:
+                self.image.clear()
+            else:
+                self.image.setImage(previous_image, autoLevels=False, levels=self._levels)
+            self.image.setTransform(previous_transform)
+            if self.notice is not None:
+                self.notice.setText(previous_notice)
+            if timer_active:
+                self._timer.start()
+            raise
+        finally:
+            self._busy = previous_busy
+        self.measurement.clear()
+        self.picking_tool.clear()
+        self.trace_hovered.emit(None)
+        if self.value_notice is not None:
+            self.value_notice.clear()
+            self.value_notice.setToolTip("")
+
     def set_profile(self,p,label="",viewport=None,processing=None,pair=None):
         self._timer.stop()
         self.profile_reset.emit()
@@ -316,6 +415,9 @@ class ProfilePlot(pg.PlotWidget):
         self._busy=True
         try:
             self.profile=p
+            self._surface_view=None
+            self._instrument_viewport=None
+            self._overview=None
             self.getAxis("left").mapping(None)
             self.getAxis("bottom").setToolTip("")
             self.radar_display = self._radar_states.get(p.source,RadarDisplay()) if p else RadarDisplay()
@@ -388,11 +490,7 @@ class ProfilePlot(pg.PlotWidget):
             initial=pair.frame(processing=processing) if pair is not None else (original if not self.processing or not self.processing.layers else render_frame(p,g,processing=self.processing,preview_cache=self._preview_cache))
             self._overview = initial
             self._paint(initial)
-            (xl,xh),(yl,yh)=g.bounds
-            vb=self.getViewBox()
-            vb.setLimits(xMin=xl,xMax=xh,yMin=yl,yMax=yh,
-                         minXRange=g.x.step,minYRange=g.y.step,
-                         maxXRange=xh-xl,maxYRange=yh-yl)
+            self._set_limits(g)
             self._set_range(g.bounds if viewport is None else navigate(g,viewport))
         finally:
             self._busy=False
@@ -421,6 +519,12 @@ class ProfilePlot(pg.PlotWidget):
     def _set_range(self,ranges):
         self.getViewBox().setRange(xRange=ranges[0],yRange=ranges[1],
                                    padding=0,disableAutoRange=True)
+
+    def _set_limits(self, g):
+        (xl,xh),(yl,yh)=g.bounds
+        self.getViewBox().setLimits(xMin=xl,xMax=xh,yMin=yl,yMax=yh,
+                                    minXRange=g.x.step,minYRange=g.y.step,
+                                    maxXRange=xh-xl,maxYRange=yh-yl)
 
     def reset_view(self):
         if self.display_geometry is not None:
