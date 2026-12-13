@@ -1,0 +1,18 @@
+Prueba de EchoDZPRO v0.48 en un Windows x64 sin Python, Qt ni MATLAB instalados
+
+1. Extrae la beta completa. Extrae este ZIP dentro de la carpeta que contiene
+   EchoDZPRO.exe. La carpeta Demo048 debe quedar al lado de _internal.
+2. Abre Demo048 y ejecuta Comprobar.bat. Se abre y cierra una ventana.
+   Guarda el informe que queda en esta carpeta.
+3. Abre EchoDZPRO.exe. En File > Load Project selecciona Demo048/Demo.echo.
+   Cambia entre Traditional, ClearVu, SideVu y el perfil Reflector.txt.
+   Comprueba que ves una curva en cada perfil. Prueba Ctrl + rueda y
+   Shift + rueda para cambiar la escala horizontal y vertical.
+4. En Reflector.txt aplica Processing > 1D Filter > FFT Band-pass con
+   100 Hz, 700 Hz y 10 %. Guarda con File > Save Project en otro nombre.
+   Cierra el programa, vuelve a abrirlo y carga el proyecto guardado.
+   Comprueba que la capa del filtro sigue presente en Reflector.txt.
+5. Comparte el informe y comenta si la apertura, los cambios de perfil,
+   el zoom y la recuperación de la capa funcionaron. Indica cualquier error.
+
+Los datos son artificiales. No representan una medición de terreno.
