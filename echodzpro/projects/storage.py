@@ -98,9 +98,9 @@ def dump_catalog(c):
 
 
 def load_catalog(profile, obj):
-    if profile.modality is Modality.SIDEVU:
+    if profile.modality in (Modality.SIDEVU, Modality.GPR):
         if obj is not None:
-            raise ProjectError("SideVu cannot contain picking.")
+            raise ProjectError(f"{profile.modality} cannot contain picking.")
         return None
     fields(obj,"active","next_id","revision","unit","horizons")
     base = PickingCatalog(profile)
@@ -188,7 +188,10 @@ def save_project(project, path, *, token=None, progress=None):
                          fingerprint=fingerprint(e.profile), catalog=dump_catalog(e.catalog), processing=e.processing.dump()))
         if e.id in project._cuts:
             rows[-1]["cut"]=project._cuts[e.id]
-        if e.profile.source.stream=="bubbles:dat":
+        if e.profile.source.stream=="gpr:txt":
+            rows[-1]["dat_metadata"] = dict(samples=e.profile.shape[0],
+                dt_ns=float(e.profile.sample_axes[0].values[1]),gps_crs=e.profile.coordinates.crs)
+        elif e.profile.source.stream=="bubbles:dat":
             from echodzpro.readers.bubbles_dat import metadata
             rows[-1]["dat_metadata"]=project._cut_metadata[e.id] if e.id in project._cuts else metadata(e.profile)
         elif e.profile.source.stream in STREAMS:
@@ -249,7 +252,7 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
             if not isinstance(row, dict):
                 raise ProjectError("Invalid profile record.")
             names=("id","path","relative","sha256","stream","modality","fingerprint","catalog")
-            fields(row, *names, *(("processing",) if obj["schema"]>=2 else ()), *(("dat_metadata",) if obj["schema"] in (4,5) and row.get("stream") in ("bubbles:dat",*STREAMS) else ()), *(("cut",) if obj["schema"]==5 and "cut" in row else ()))
+            fields(row, *names, *(("processing",) if obj["schema"]>=2 else ()), *(("dat_metadata",) if obj["schema"] in (4,5) and row.get("stream") in ("bubbles:dat","gpr:txt",*STREAMS) else ()), *(("cut",) if obj["schema"]==5 and "cut" in row else ()))
             id = text(row["id"], "Profile ID")
             if id in ids:
                 raise ProjectError("Duplicate profile ID.")

@@ -118,12 +118,17 @@ class ProfilePlot(pg.PlotWidget):
             self.sample_inspected.emit(None,0,0)
             self.value_notice.setText("");self.value_notice.setToolTip(""); return
         j,i,raw,bottom=v
-        if profile.modality is not Modality.SEISMICS:
+        if profile.modality not in (Modality.SEISMICS,Modality.GPR):
             self.sample_inspected.emit(profile,j,i)
         extra="" if bottom is None else f" | Recorded bottom: {bottom:.2f} m"
         if self.pair is not None:extra+=(" | Port" if profile is self.pair.port else " | Starboard")
         if profile.modality is Modality.SEISMICS:
             msg=cursor_text(profile,self.display_geometry,j,i,raw,self.seismic_display,self._reference_bottom,self._distance)
+            self.value_notice.setText(msg)
+            self.value_notice.setToolTip(msg)
+        elif profile.modality is Modality.GPR:
+            t = profile.sample_axes[0].values[i]
+            msg = f"Trace {profile.record_ids[j]} | Sample {i+1} | TWT {t:g} ns | Raw: {int(raw)}"
             self.value_notice.setText(msg)
             self.value_notice.setToolTip(msg)
         elif profile.amplitude_unit==RAW3:
@@ -257,7 +262,7 @@ class ProfilePlot(pg.PlotWidget):
             self._distance_note=""
             if p is not None:
                 from .palettes import SEISMIC_DEFAULT,RSD_DEFAULT
-                default=SEISMIC_DEFAULT if p.modality is Modality.SEISMICS else RSD_DEFAULT
+                default=SEISMIC_DEFAULT if p.modality in (Modality.SEISMICS, Modality.GPR) else RSD_DEFAULT
                 name,inv,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample=self._display_states.get((p.source,pair is not None),(default,False,0.,1.,SeismicDisplay(),None))
                 self.set_palette(name,inv)
                 if p.modality is Modality.SEISMICS:

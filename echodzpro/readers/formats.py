@@ -8,6 +8,7 @@ from .io import ByteSource, Limits, InvalidRecording, UnsupportedFormat, Cancell
 
 class Format(StrEnum):
     RSD = 'Garmin RSD'
+    GPR_TXT = 'GPR TXT'
     BUBBLES_TXT = 'Bubbles TXT'
     BUBBLES_DAT = 'Bubbles DAT'
     SEGY = 'SEG-Y'
@@ -28,6 +29,14 @@ def rsd(source, head):
     if source.size <= 20480:
         raise InvalidRecording('Truncated Garmin RSD header or missing records.')
     return Candidate(Format.RSD, 'Garmin magic in first 1024 bytes; records not checked', source.size)
+
+
+def gpr_txt(source, head):
+    from .gpr_txt import _HEADER
+    if source.path.suffix.lower() == ".txt" and not head.lstrip().startswith(b"SAMPLERATE"):
+        for match in re.finditer(rb"(?m)^TRAZA", head):
+            if _HEADER.match(head, match.end(), match.end()+256):
+                return Candidate(Format.GPR_TXT, "TRAZA instrument clock and GPS; confirm sample interval", source.size, True)
 
 
 def bubbles_txt(source, head):
@@ -133,7 +142,7 @@ class FormatRegistry:
         if not results:
             raise UnsupportedFormat('Unrecognized or unsupported acoustic format.')
         result = results[0]
-        expected = {'.rsd':Format.RSD, '.sgy':Format.SEGY, '.segy':Format.SEGY, '.txt':Format.BUBBLES_TXT}.get(source.path.suffix.lower())
+        expected = {'.rsd':Format.RSD, '.sgy':Format.SEGY, '.segy':Format.SEGY, '.txt':Format.GPR_TXT if result.format == Format.GPR_TXT else Format.BUBBLES_TXT}.get(source.path.suffix.lower())
         if (expected is not None and expected != result.format) or source.path.suffix.lower() in ('.bin','.csv'):
             raise UnsupportedFormat('File extension conflicts with acoustic format evidence.')
         return result
@@ -141,7 +150,7 @@ class FormatRegistry:
 
 def default_registry():
     registry = FormatRegistry()
-    for probe in (rsd, bubbles_txt, bubbles_dat, segy, reflex):
+    for probe in (rsd, gpr_txt, bubbles_txt, bubbles_dat, segy, reflex):
         registry.register(probe)
     return registry
 

@@ -39,7 +39,7 @@ def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_B
         digest=result.project.entries[0].profile.source.sha256
         if digest in digests: raise ValueError(f"Duplicate recording content: {path.name}")
         digests.add(digest)
-        entries.extend(replace(e,id=f"{'rsd' if e.profile.source.stream.startswith('rsd:') else 'seismic'}-{digest}:{e.profile.source.stream}") for e in result.project.entries)
+        entries.extend(replace(e,id=f"{'rsd' if e.profile.source.stream.startswith('rsd:') else 'gpr' if e.profile.source.stream=='gpr:txt' else 'seismic'}-{digest}:{e.profile.source.stream}") for e in result.project.entries)
         for src,dst in zip(result.project.entries,entries[-len(result.project.entries):]):
             for paired in (False,True):
                 marks=result.project.marks(src.id,paired)
@@ -93,6 +93,9 @@ def import_recording(path, *, token=None, dat_options=None, **kwargs):
     candidate=default_registry().detect(ByteSource(path),token=token)
     if candidate.format is Format.RSD:
         return import_rsd(path,token=token,**kwargs)
+    if candidate.format is Format.GPR_TXT:
+        from .gpr_txt import import_gpr
+        return import_gpr(path,token=token,options=dat_options,**kwargs)
     if candidate.format is Format.BUBBLES_TXT:
         return import_bubbles_txt(path,token=token,**kwargs)
     if candidate.format is Format.BUBBLES_DAT:

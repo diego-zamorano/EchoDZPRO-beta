@@ -17,9 +17,30 @@ def main(argv=None):
     parser.add_argument("--index-rsd", metavar="FILE", help="Validate and index an RSD file; print channel summary as JSON.")
     parser.add_argument("--decode-rsd", metavar="FILE", help="Decode RSD metadata and summarize channels as JSON.")
     parser.add_argument("--decode-txt", metavar="FILE", help="Decode Bubbles TXT and summarize as JSON.")
+    parser.add_argument("--decode-gpr", nargs=3, metavar=("TXT", "SAMPLES", "DT_NS"),
+                        help="Check a ground radar TXT using explicit geometry.")
     args = parser.parse_args(argv)
     if sys.version_info[:3] != (3, 13, 5) or struct.calcsize("P") != 8:
         parser.exit(2, "Python 3.13.5 x64 is required.\n")
+    if args.decode_gpr:
+        if any((args.decode_txt,args.decode_rsd,args.index_rsd,args.preflight,args.check,
+                args.reference,args.smoke_gui,args.probe_gui)):
+            parser.error("--decode-gpr cannot be combined with other commands")
+        import json
+        from echodzpro.readers.gpr_txt import read_gpr_txt
+        from echodzpro.readers import ReaderError
+        path, samples, dt = args.decode_gpr
+        try:
+            result = read_gpr_txt(path,samples=int(samples),dt_ns=float(dt))
+        except (ReaderError,OSError,ValueError) as exc:
+            parser.exit(1,f"GPR TXT decode failed: {exc}\n")
+        profile = result.profile
+        print(json.dumps(dict(source_sha256=profile.source.sha256, samples=profile.shape[0],
+                              traces=profile.shape[1], dt_ns=float(dt), joined=result.joined,
+                              valid_samples=int(profile.valid_mask.sum()), partial=result.partial,
+                              rejected=result.rejected, battery_lines=result.battery_lines),
+                         indent=2,allow_nan=False))
+        return 0
     if args.decode_txt:
         if any((args.decode_rsd,args.index_rsd,args.preflight,args.check,args.reference,args.smoke_gui,args.probe_gui)):
             parser.error("--decode-txt cannot be combined with other commands")

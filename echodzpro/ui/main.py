@@ -786,7 +786,7 @@ class MainWindow(QMainWindow):
     def open_rsd(self):
         append=bool(self.session.entries) and not self.session.demo
         title="Add Files (one or more recordings)" if append else "Open File (one or more recordings)"
-        paths,_=QFileDialog.getOpenFileNames(self,title,"","Supported recordings (*.rsd *.RSD *.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;Garmin RSD (*.rsd *.RSD);;Seismic recordings (*.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;All files (*)")
+        paths,_=QFileDialog.getOpenFileNames(self,title,"","Supported recordings (*.rsd *.RSD *.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;Garmin RSD (*.rsd *.RSD);;Ground radar (*.txt *.TXT);;Seismic recordings (*.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;All files (*)")
         if not paths:return
         if append:
             self._import_transaction(paths,"append")
@@ -881,6 +881,16 @@ class MainWindow(QMainWindow):
                 path=str(paths[0]) if operation=="import" else [str(x) for x in paths]
                 for source in paths:
                     ext=source.suffix.lower()
+                    if ext == ".txt":
+                        from echodzpro.readers.formats import gpr_txt
+                        from echodzpro.readers.io import ByteSource
+                        src = ByteSource(source)
+                        if gpr_txt(src,src.read(0,min(3600,src.size))):
+                            from .qt_gpr import acquisition_settings
+                            settings = acquisition_settings(self,source)
+                            if settings is None:return
+                            options[str(source)] = settings
+                        continue
                     if ext not in (".dat",".bin",".sgy",".segy") and not re.fullmatch(r"\.\d{2}t",ext):continue
                     opt={}
                     reflex=ext==".dat" and reflex_header(source) is not None or bool(re.fullmatch(r"\.\d{2}t",ext))
@@ -994,7 +1004,7 @@ class MainWindow(QMainWindow):
             self.refresh()
             self.statusBar().showMessage(
                 f"Imported: {len(result.project.entries)} channel(s); "
-                f"{len(result.unavailable)} unavailable item(s). See Recording inspection.",20000)
+                f"{len(result.unavailable)} import notice(s). See Recording inspection.",20000)
         except Cancelled:
             self.statusBar().showMessage("Import cancelled; previous session preserved.",10000)
         except Exception as exc:

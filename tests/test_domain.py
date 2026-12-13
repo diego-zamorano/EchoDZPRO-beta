@@ -118,7 +118,7 @@ def test_stable_keys_and_trace_association_after_reorder():
     {'amplitudes':np.zeros((0,3))}, {'amplitudes':np.zeros(3)},
     {'amplitudes':np.zeros((2,3),dtype=complex)},
     {'amplitudes':np.ma.array(np.ones((2,3)),mask=False)},
-    {'amplitude_unit':''}, {'modality':'GPR'}, {'modality':'Airborne Radar'},
+    {'amplitude_unit':''}, {'modality':'Unknown sensor'}, {'modality':'Airborne Radar'},
     {'valid_mask':np.ones((2,3),dtype=int)}, {'valid_mask':np.ones((2,3),dtype=bool)},
     {'valid_mask':np.zeros((1,3),dtype=bool)},
     {'sample_axes':[Axis('distance',[0,2,3],'m')]},

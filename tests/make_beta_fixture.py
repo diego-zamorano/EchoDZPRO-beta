@@ -19,7 +19,29 @@ def make(folder):
                             "Extrae el ZIP completo y localiza la carpeta que contiene")
         if name == "LEEME.txt":
             text += "\nEn Synthetic.RSD abre View > Compare RSD channels y mueve el cursor sobre el perfil. Comprueba que se muestran cuatro canales.\n"
+            text += ("\nAbre GroundRadar.txt por separado. Introduce 1024 muestras y 12,5 ns. "
+                     "Deja desmarcada la casilla GPS. Hay una hipérbola, una traza parcial y dos registros en una línea.\n")
+        else:
+            text = text.replace("echo Lectura sintetica correcta.",
+                '"..\\EchoDZPRO.exe" --decode-gpr GroundRadar.txt 1024 12.5 >> "%LOG%" 2>&1\n'
+                'if errorlevel 1 goto fail\necho Lectura sintetica correcta.')
         (folder / name).write_text(text,encoding="utf8",newline="\r\n")
+    radar = folder / "GroundRadar.txt"
+    with radar.open("w", encoding="ascii") as handle:
+        for j in range(128):
+            t = np.arange(1024) - np.hypot(140, (j-64)*4)
+            x = (np.pi*0.125*t)**2
+            signal = np.rint(1000000*(1-2*x)*np.exp(-x)).astype(">i4")
+            if j == 40:
+                signal = signal[:650]
+            handle.write(f"TRAZA T12{j//60:02d}{j%60:02d}.00 S0000.000 W00000.000 Z0 0x")
+            handle.write(signal.tobytes().hex())
+            if j != 40:
+                handle.write("\n")
+    from echodzpro.readers.gpr_txt import read_gpr_txt
+    decoded = read_gpr_txt(radar,samples=1024,dt_ns=12.5)
+    assert decoded.partial == ((41,650,0),) and decoded.joined == 1
+    assert decoded.profile.amplitudes[140,64] == 1000000
     rsd, txt = folder / "Synthetic.RSD", folder / "Reflector.txt"
     samples = np.arange(256)
     with rsd.open("wb") as acoustic, txt.open("w",encoding="ascii") as seismic:

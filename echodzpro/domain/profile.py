@@ -13,6 +13,7 @@ class Modality(StrEnum):
     CLEARVU = "ClearVu"
     SIDEVU = "SideVu"
     SEISMICS = "Seismics"
+    GPR = "GPR"
 
 
 _SAMPLE_KINDS = frozenset(AxisKind) - {AxisKind.ACQUISITION_TIME}

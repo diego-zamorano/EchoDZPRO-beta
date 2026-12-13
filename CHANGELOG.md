@@ -1,3 +1,7 @@
+# EchoDZPRO v0.50 ground radar preview
+
+Open ground radar TXT profiles using explicit ns sampling and optional WGS 84 GPS. Preserve signed counts, partial records and acquisition identifiers. Save and reopen the original GPR profile. Choose GPS row direction independently of trace order when attaching LatLon coordinates to a seismic ReflexW profile.
+
 # EchoDZPRO v0.49 RC1
 
 Reorder recordings with undo and redo, save portable seismic filter presets, compare the last visible filter at matched display levels, inspect RSD channels by clock and range and project SideVu with a transducer-relative depth grid. See docs/auditoria_v0_49.md for limitations. Extend the offline Windows checks to cover presets, depth grids and the RSD comparison window.
