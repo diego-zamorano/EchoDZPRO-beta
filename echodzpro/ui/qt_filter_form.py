@@ -3,7 +3,14 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QVBoxLayout, QFormLayo
                                QLabel, QComboBox, QDoubleSpinBox, QSpinBox)
 
 
-def parameters(parent,title,fields,note="",validate=None):
+class CompactNumber(QDoubleSpinBox):
+    def textFromValue(self, value):
+        locale=self.locale()
+        text=super().textFromValue(value)
+        return text.rstrip(locale.zeroDigit()).removesuffix(locale.decimalPoint())
+
+
+def parameters(parent,title,fields,note="",validate=None,on_apply=None):
     if not fields:
         if validate:validate(())
         return ()
@@ -31,7 +38,7 @@ def parameters(parent,title,fields,note="",validate=None):
             if len(bounds)==3:
                 box=QSpinBox()
             else:
-                box=QDoubleSpinBox()
+                box=CompactNumber()
                 box.setDecimals(6)
             box.setRange(*bounds[:2])
             box.setValue(initial)
@@ -44,7 +51,8 @@ def parameters(parent,title,fields,note="",validate=None):
     error.setStyleSheet("color:#ba452c")
     error.hide()
     layout.addWidget(error)
-    buttons=QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
+    dismiss=QDialogButtonBox.Close if on_apply else QDialogButtonBox.Cancel
+    buttons=QDialogButtonBox(QDialogButtonBox.Apply | dismiss)
     layout.addWidget(buttons)
     buttons.rejected.connect(dialog.reject)
     result=None
@@ -53,7 +61,11 @@ def parameters(parent,title,fields,note="",validate=None):
         values=tuple(read() for read in readers)
         try:
             if validate:validate(values)
-        except ValueError as exc:
+            if on_apply:
+                on_apply(values)
+                error.hide()
+                return
+        except (ValueError,KeyError,RuntimeError) as exc:
             error.setText(str(exc))
             error.show()
             return

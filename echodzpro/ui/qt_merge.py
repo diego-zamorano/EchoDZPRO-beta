@@ -84,7 +84,8 @@ class MergeDialog(QDialog):
             b=QPushButton(label);b.clicked.connect(lambda _,v=value:self.set_selection(list(range(len(self.entries))) if v else []));buttons.addWidget(b)
         form=QFormLayout();right.addLayout(form);self.limits=[]
         for label,value,lo,hi in (("Max. join distance (m)",30,.001,1e7),("Max. UTC gap (s)",30,0,3600),("Max. heading change (deg)",60,.001,180)):
-            spin=QDoubleSpinBox();spin.setDecimals(3);spin.setRange(lo,hi);spin.setValue(value);spin.valueChanged.connect(self.replan);form.addRow(label,spin);self.limits.append(spin)
+            from .qt_filter_form import CompactNumber
+            spin=CompactNumber();spin.setDecimals(3);spin.setRange(lo,hi);spin.setValue(value);spin.valueChanged.connect(self.replan);form.addRow(label,spin);self.limits.append(spin)
         self.status=QLabel();self.status.setWordWrap(True);right.addWidget(self.status)
         self.preview=QPushButton("Merge preview (hold)");self.preview.pressed.connect(self.show_preview);self.preview.released.connect(self.hide_preview);right.addWidget(self.preview)
         self.interval=QPushButton("Select interval on map");self.interval.setCheckable(True);self.interval.toggled.connect(self.toggle_interval);right.addWidget(self.interval)

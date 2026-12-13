@@ -43,16 +43,19 @@ def sample_rate(profile):
 def defaults(op,fs,ns):
     nyq=fs/2; dt=1000/fs
     lo=min(100,.1*nyq); hi=min(2500,.625*nyq)
-    bh=min(700,.95*nyq)
+    def whole(value):
+        return round(value) if value>=1 and round(value)<nyq else value
+    lo,hi=whole(lo),whole(hi)
+    bh=whole(min(700,.95*nyq))
     return {
         SPIKE:(min(32, max(2,ns//5))*dt,1.),
         PREDICT:(min(32, max(2,ns//5))*dt,dt,1.),
         "Remove DC":(), "Dewow":(min(10,max(3*dt,.1*ns*dt)),),
-        "FFT Band-pass":(min(100,.5*bh),bh,10),
+        "FFT Band-pass":(whole(min(100,.5*bh)),bh,10),
         "FFT Low-pass":(hi,10),"FFT High-pass":(lo,10),
-        "Butterworth Band-pass":(lo,hi,4),
+        "Butterworth Band-pass":(whole(min(100,.5*bh)),bh,4),
         "Butterworth Low-pass":(hi,4),"Butterworth High-pass":(lo,4),
-        "Notch":(min(50,nyq*.35),min(10,nyq*.15),15),
+        "Notch":(whole(min(50,nyq*.35)),whole(min(10,nyq*.15)),15),
         "Mean Time":(max(3*dt,1),),"Median Time":(max(3*dt,1),),
     }[op]
 

@@ -52,16 +52,26 @@ def edit(window,qtbot):
     for mode in ("manual","smart"):
         window.actions["pick_"+mode].trigger()
         for point in points:tool.select(*point)
+        if mode=="smart" and p.ping_depth is None:
+            assert tool.pending is None
+            qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+            assert window.session.active.catalog is before
         assert len(tool.anchors)==2 and tool.pending,window.statusBar().currentMessage()
         expected=tuple(tool.pending)
         window.actions["undo"].trigger()
         assert len(tool.anchors)==1
         window.actions["redo"].trigger()
+        if mode=="smart" and p.ping_depth is None:
+            qtbot.keyClick(window.plot,Qt.Key.Key_Return)
         assert tuple(tool.pending)==expected
         qtbot.keyClick(window.plot,Qt.Key.Key_Escape)
         assert window.session.active.catalog is before
         window.actions["pick_"+mode].trigger()
         for point in points:tool.select(*point)
+        if mode=="smart" and p.ping_depth is None:
+            assert tool.pending is None
+            qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+            assert window.session.active.catalog is before
         qtbot.keyClick(window.plot,Qt.Key.Key_Return)
         after=window.session.active.catalog
         assert after is not before

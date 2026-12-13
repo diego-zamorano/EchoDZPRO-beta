@@ -115,3 +115,25 @@ def test_dat_production_picking(tmp_path):
     assert c.get(1).picks[p.key_at(p.shape[1]-1)].value==.125
     path=tmp_path/"dat.epick";save_picking(c,path)
     np.testing.assert_equal(load_picking(p,path).project(1)[0],c.project(1)[0])
+
+
+def test_reflector_dickson_matlab_reference():
+    import os
+    from pathlib import Path
+    from scipy.io import loadmat
+    from echodzpro.readers.bubbles_txt import read_bubbles_txt
+    from echodzpro.picking.unified import reflector_segment
+
+    folder=os.environ.get("ECHODZPRO_SMART_REFERENCE")
+    if not folder or not os.environ.get("ECHODZPRO_TEST_TXT"):
+        pytest.skip("Dickson and smartTrack288 reference required")
+    source=loadmat(Path(folder)/"input.mat")
+    expected=loadmat(Path(folder)/"output.mat")
+    p=read_bubbles_txt(os.environ["ECHODZPRO_TEST_TXT"]).profile
+    np.testing.assert_array_equal(p.amplitudes[:,300:601],source["a"])
+    config=SeismicDetection(polarity="Reflector",contrast=.30,corridor_ms=5)
+    anchors=[(300,746),(450,897),(600,907)]
+    out=reflector_segment(p,anchors,config)
+    np.testing.assert_allclose([v.value for _,v in out],expected["v"][0],rtol=0,atol=1e-9)
+    inferred=[v.provenance==Provenance.INTERPOLATED for _,v in out]
+    np.testing.assert_array_equal(inferred,expected["weak"][0])

@@ -1,3 +1,9 @@
+# EchoDZPRO v0.43.1
+
+Processing > 1D Filter > FFT Band-pass starts at 100 Hz, 700 Hz and 10% cosine transition when supported by the sampling rate. Apply updates the same layer until Close. Reopening from Processing creates a new layer. Double-click a layer to edit it.
+
+Picking > Show/hide picking toolbar toggles the toolbar. In Seismics, choose Smart Picking and mark at least two traces. Enter previews the reflector with a +/-5 ms band. Orange indicates inference. Edit anchors to recompute, press Enter again to accept, or Esc to cancel. Reflector uses visible processing layers and keeps the interval between the first and last anchors.
+
 # EchoDZPRO v0.43 - Rendimiento de navegacion sismica
 
 Reutiliza trazas filtradas entre ventanas de la vista sismica con una cache acotada.

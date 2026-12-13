@@ -19,7 +19,7 @@ class SeismicDetection:
     def __post_init__(self):
         if not math.isfinite(self.corridor_ms) or self.corridor_ms <= 0 or not math.isfinite(self.contrast) or not 0 <= self.contrast <= 1:
             raise ValueError("Invalid seismic search parameters.")
-        if type(self.smooth_traces) is not int or self.smooth_traces not in range(3,102,2) or self.polarity not in ("Auto","Positive","Negative","Absolute"):
+        if type(self.smooth_traces) is not int or self.smooth_traces not in range(3,102,2) or self.polarity not in ("Reflector","Auto","Positive","Negative","Absolute"):
             raise ValueError("Invalid seismic smoothing or polarity.")
 
 def display_factor(p,g):
@@ -163,3 +163,35 @@ def smart_anchors(p,anchors,*,sonar_config=rsd.Detection(),seismic_config=Seismi
 def apply_updates(catalog,horizon,updates):
     if catalog.profile.modality is Modality.SEISMICS:return catalog.edit(horizon,updates)
     return rsd.apply_updates(catalog,horizon,updates)
+
+
+def reflector_segment(p,anchors,config,stack=None):
+    from .reflector import track
+    from echodzpro.spatial import grid
+    js,points=_anchors(p,anchors,4000,16_000_000)
+    if len(js)<2:raise ValueError("Choose at least two distinct traces.")
+    d=axis(p)
+    dt=float(d[1]-d[0])
+    if dt<=0 or not np.allclose(np.diff(d),dt):
+        raise ValueError("Reflector tracking requires uniform increasing time.")
+    cols=np.arange(js[0],js[-1]+1)
+    ids=np.asarray(js)-js[0]
+    times=np.asarray([points[j][1].value for j in js])-d[0]
+    if stack is not None and any(layer.visible for layer in stack.layers):
+        samples=grid(stack,p,np.arange(len(d)),cols)
+    else:
+        samples=p.amplitudes[:,js[0]:js[-1]+1]
+    mask=p.valid_mask
+    samples=np.where(mask[:,js[0]:js[-1]+1],samples,np.nan)
+    values,weak=track(samples,dt,ids,times,config.smooth_traces,config.contrast)
+    updates=[]
+    for index,j in enumerate(cols):
+        value=float(values[index]+d[0])
+        pick=None
+        if j in points:
+            pick=points[j][1]
+        elif (_supported(d,mask,j,value) and _supported(d,np.isfinite(samples[:,index:index+1]),0,value)
+              and np.any(np.nan_to_num(samples[:,index]))):
+            pick=Pick(value,Provenance.INTERPOLATED if weak[index] else Provenance.SMART)
+        updates.append((p.key_at(int(j)),pick))
+    return tuple(updates)

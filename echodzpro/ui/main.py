@@ -222,6 +222,10 @@ class MainWindow(QMainWindow):
         # Keep the QAction wrappers alive for the lifetime of their menus (PySide6).
         self._menu_actions = self.menuBar().actions()
         toolbar = panel.findChild(QWidget,"mainTools").layout()
+        self.picking_group.hide()
+        self._action("show_picking_toolbar","Show/hide picking toolbar",
+                     lambda checked:self.picking_group.setVisible(checked),picking,checkable=True)
+        picking.addSeparator()
         pickbar = panel.findChild(QWidget,"pickingTools").layout()
         sidebar = panel.findChild(QWidget,"sideTools").layout()
         self._action("open_rsd","Open File...",self.open_rsd,file,shortcut="Ctrl+O")
@@ -528,7 +532,8 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QFormLayout,QDoubleSpinBox,QDialogButtonBox
         form=QFormLayout(d)
         def spin(value,lo,hi):
-            w=QDoubleSpinBox(d);w.setRange(lo,hi);w.setDecimals(2);w.setValue(value);return w
+            from .qt_filter_form import CompactNumber
+            w=CompactNumber(d);w.setRange(lo,hi);w.setDecimals(2);w.setValue(value);return w
         water=spin(cfg.water_velocity,1,20000);sed=spin(cfg.sediment_velocity,1,20000)
         clip=spin(cfg.percentile,50,100)
         horizon=QComboBox(d);horizon.addItem("None — constant velocity",None)
@@ -940,17 +945,19 @@ class MainWindow(QMainWindow):
         from dataclasses import replace
         if self.session.active is not None and str(self.session.active.profile.modality)=="Seismics":
             c=self.plot.picking_tool.seismic_config
-            w,ok=QInputDialog.getDouble(self,"Picking settings","Smart search half-width (ms)",c.corridor_ms,.001,10000,3)
-            if not ok:return
-            contrast,ok=QInputDialog.getDouble(self,"Picking settings","Minimum anchor-relative contrast (0–1)",c.contrast,0,1,2)
-            if not ok:return
-            modes=["Auto","Positive","Negative","Absolute"]
-            pol,ok=QInputDialog.getItem(self,"Picking settings","Reflector polarity",modes,modes.index(c.polarity),False)
-            if not ok:return
-            wins,ok=QInputDialog.getItem(self,"Picking settings","Smart smoothing window (traces)",[str(i) for i in range(3,102,2)],(c.smooth_traces-3)//2,False)
-            if ok:
+            from .qt_filter_form import parameters
+            modes={name:name for name in ("Reflector","Auto","Positive","Negative","Absolute")}
+            values=parameters(self,"Smart Picking",[
+                ("Tracking mode",modes,c.polarity),
+                ("Peak search radius (ms)",c.corridor_ms,.001,10000.),
+                ("Relative contrast",c.contrast,0.,1.),
+                ("Smoothing (traces)",{str(i):i for i in range(3,102,2)},c.smooth_traces)],
+                "Reflector follows energy between anchors. The peak search radius applies to the other modes. The preview band is +/-5 ms.")
+            if values is not None:
+                mode,width,contrast,window=values
                 self.plot.picking_tool.clear()
-                self.plot.picking_tool.seismic_config=replace(c,corridor_ms=w,contrast=contrast,polarity=pol,smooth_traces=int(wins))
+                self.plot.picking_tool.seismic_config=replace(c,corridor_ms=width,contrast=contrast,
+                                                              polarity=mode,smooth_traces=window)
             return
         c=self.plot.picking_tool.config
         d,ok=QInputDialog.getDouble(self,"Picking settings","Minimum acoustic depth (m)",c.min_depth_m,0,10000,3)

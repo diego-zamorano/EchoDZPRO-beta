@@ -197,6 +197,30 @@ class ProcessingPanel:
         except (ValueError,TypeError,KeyError,RuntimeError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
 
+    def _publisher(self,op,previous):
+        p=self.profile()
+        target=self.selected().id if previous is not None else None
+        history=self.history()
+
+        def publish(values):
+            nonlocal target
+            if history is not self.history() or p is not self.profile():
+                raise ValueError("Profile changed. Reopen the filter.")
+            if target is None:
+                changed=self.command(lambda stack:stack.add(op,values),"Add "+str(op))
+            else:
+                if history.current.get(target).value==values:
+                    return
+                changed=self.command(lambda stack:stack.properties(target,value=values),"Edit "+str(op))
+            if not changed:
+                raise ValueError(self.window.statusBar().currentMessage() or "Filter could not be applied.")
+            if target is None:
+                target=history.current.layers[-1].id
+                self.widget.setCurrentRow(0)
+            if op in PARAMS:self.parameter_memory[op]=values
+
+        return publish
+
     def filter_values(self,op,previous=None):
         if op in migration.PARAMS:
             from .qt_migration import configure
@@ -210,9 +234,10 @@ class ProcessingPanel:
                 except ValueError:initial=module.defaults(op,fs,p.shape[0])
             if op==gains.HORIZONTAL:gains.profile_distance(p)
             lo,hi=gains.BOUNDS[op] if op in gains.PARAMS else ((0.,)*len(initial),(1e12,)*len(initial))
+            publish=self._publisher(op,previous)
             return parameters(self.window,op,list(zip(PARAMS[op],initial,lo,hi)),
                               f"Sample rate {fs:g} Hz   |   Nyquist {fs/2:g} Hz",
-                              lambda values:module.validate(op,values,fs,p.shape[0]))
+                              lambda values:module.validate(op,values,fs,p.shape[0]),on_apply=publish)
         except (ValueError,TypeError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
             return None
@@ -327,11 +352,9 @@ class ProcessingPanel:
                     self.parameter_memory[op]=value
                     self.widget.setCurrentRow(0)
             return
-        value,ok=QInputDialog.getDouble(self.window,"Add "+str(op),"Value:",
-                                      1.0 if op is Operation.GAIN else 0.0,-1e12,1e12,6)
-        if ok:
-            self.command(lambda s:s.add(op,value),"Add "+str(op)+" layer")
-            self.widget.setCurrentRow(0)
+        publish=self._publisher(op,None)
+        initial=1. if op is Operation.GAIN else 0.
+        parameters(self.window,op,[("Value",initial,-1e12,1e12)],on_apply=lambda values:publish(values[0]))
 
     def edit(self):
         l=self.selected()
@@ -358,8 +381,8 @@ class ProcessingPanel:
             if value is not None and self.command(lambda s:s.properties(l.id,value=value),"Edit "+str(l.operation)+" layer"):
                 self.parameter_memory[l.operation]=value
             return
-        value,ok=QInputDialog.getDouble(self.window,"Edit "+str(l.operation),"Value:",l.value,-1e12,1e12,6)
-        if ok:self.command(lambda s:s.properties(l.id,value=value),"Edit "+str(l.operation)+" layer")
+        publish=self._publisher(l.operation,l.value)
+        parameters(self.window,l.operation,[("Value",l.value,-1e12,1e12)],on_apply=lambda values:publish(values[0]))
 
     def paste_sources(self):
         p=self.window.session.project

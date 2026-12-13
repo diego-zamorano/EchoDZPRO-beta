@@ -49,9 +49,20 @@ class BottomDialog(QDialog):
 class PickingTool:
     def __init__(self,plot):
         self.plot=plot; self.mode=None; self.context=None; self.anchors=[]; self.pending=None
+        from PySide6.QtWidgets import QGraphicsPathItem
+        self.bands=[]
+        for color in ((5,217,158,55),(255,135,20,85)):
+            band=QGraphicsPathItem()
+            band.setPen(pg.mkPen(None))
+            band.setBrush(pg.mkBrush(*color))
+            band.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            plot.addItem(band,ignoreBounds=True)
+            band.setZValue(34)
+            band.hide()
+            self.bands.append(band)
         self.anchor_history = {"undo": [], "redo": []}
         self.history_changed = None
-        self.config=Detection(); self.seismic_config=SeismicDetection()
+        self.config=Detection(); self.seismic_config=SeismicDetection(polarity="Reflector",contrast=.30,corridor_ms=5.)
         self.read_context=None; self.commit=None; self.notice=None
         self.curves={}
         self.dots={}
@@ -68,6 +79,7 @@ class PickingTool:
         was=self.mode is not None
         self.mode=None; self.context=None; self.anchors=[]; self.pending=None
         self.preview.hide(); self.markers.hide()
+        for band in self.bands:band.hide()
         for stack in self.anchor_history.values():
             stack.clear()
         if was:
@@ -120,7 +132,7 @@ class PickingTool:
         self.plot.setFocus(); self.plot.setCursor(Qt.CursorShape.CrossCursor)
         self.say({"manual":"Click anchors; Enter commits a smooth segment; Esc cancels.",
                   "gap":"Click a trace to erase its pick. Esc exits.",
-                  "smart":"Select two or more anchors on the same reflector; Enter commits; Esc cancels."}[mode])
+                  "smart":"Select two or more anchors on the same reflector. Enter to continue. Esc cancels."}[mode])
 
     def click(self,event):
         if self.mode is None or event.button()!=Qt.MouseButton.LeftButton:return
@@ -177,7 +189,31 @@ class PickingTool:
             self._redraw_anchors()
         return True
 
+    def _band(self):
+        from PySide6.QtGui import QPainterPath
+        from echodzpro.picking.unified import axis
+        x,y=self._xy(self.pending)
+        factor=display_factor(self.plot.profile,self.plot.display_geometry)
+        time=axis(self.plot.profile)
+        top=np.maximum(min(time),np.asarray(y)*factor-5)/factor
+        bottom=np.minimum(max(time),np.asarray(y)*factor+5)/factor
+        paths=[QPainterPath(),QPainterPath()]
+        for j in range(1,len(x)):
+            picks=[self.pending[k][1] for k in (j-1,j)]
+            if None in picks:continue
+            weak=any(v.provenance==Provenance.INTERPOLATED for v in picks)
+            path=paths[int(weak)]
+            path.moveTo(x[j-1],top[j-1])
+            path.lineTo(x[j],top[j])
+            path.lineTo(x[j],bottom[j])
+            path.lineTo(x[j-1],bottom[j-1])
+            path.closeSubpath()
+        for band,path in zip(self.bands,paths):
+            band.setPath(path)
+            band.show()
+
     def _redraw_anchors(self):
+        for band in self.bands:band.hide()
         if self.history_changed:
             self.history_changed()
         p = self.plot.profile
@@ -193,6 +229,9 @@ class PickingTool:
             self.markers.setData(*self._xy(points));self.markers.show()
             if self.mode=="manual":
                 self.pending=manual_segment(p,self.anchors)
+            elif str(p.modality)=="Seismics":
+                self.say("Enter previews the +/-5 ms band. Enter again accepts. Esc cancels.")
+                return
             elif len(self.anchors)>=2:
                 self.pending=smart_anchors(p,self.anchors,sonar_config=self.config,seismic_config=self.seismic_config)
             if self.pending is not None:
@@ -210,6 +249,24 @@ class PickingTool:
         if repeat:self.start(mode)
 
     def accept(self):
+        if self.mode=="smart" and str(self.plot.profile.modality)=="Seismics" and self.pending is None:
+            from echodzpro.picking.unified import reflector_segment
+            if len(self.anchors)<2:
+                self.say("Select at least two anchors.")
+                return True
+            try:
+                if self.seismic_config.polarity=="Reflector":
+                    self.pending=reflector_segment(self.plot.profile,self.anchors,self.seismic_config,self.plot.processing)
+                else:
+                    self.pending=smart_anchors(self.plot.profile,self.anchors,seismic_config=self.seismic_config)
+                self._band()
+                self.preview.setData(*self._xy(self.pending))
+                self.preview.show()
+                self.say("+/-5 ms preview. Orange indicates inferred intervals. Enter accepts. Esc cancels.")
+            except (ValueError,TypeError,RuntimeError,IndexError) as exc:
+                self.pending=None
+                self.say(str(exc))
+            return True
         if self.mode not in ("manual","smart") or self.pending is None:return False
         # Unsupported proposals never erase earlier manual interpretation.
         label="Smart picking segment" if self.mode=="smart" else "Manual picking segment"

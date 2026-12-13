@@ -873,10 +873,10 @@ def test_anchor_history_separate_from_project(window, qtbot, mode, channel):
     window.actions["pick_" + mode].trigger()
     tool.select(0, 1.25)
     tool.select(5, 1.5)
-    expected = tuple(tool.pending)
+    expected = tuple(tool.pending or ())
     assert len(tool.anchors) == 2
     qtbot.keyClick(window.plot, Qt.Key.Key_Right)
-    assert tuple(tool.pending) == expected
+    assert tuple(tool.pending or ()) == expected
     window.actions["undo"].trigger()
     assert len(tool.anchors) == 1
     window.actions["undo"].trigger()
@@ -885,7 +885,7 @@ def test_anchor_history_separate_from_project(window, qtbot, mode, channel):
     assert window.session.active.catalog is before
     window.actions["redo"].trigger()
     window.actions["redo"].trigger()
-    assert tuple(tool.pending) == expected
+    assert tuple(tool.pending or ()) == expected
     window.actions["undo"].trigger()
     tool.select(6, 1.75)
     assert not window.actions["redo"].isEnabled()
@@ -1137,3 +1137,46 @@ def test_processing_sheet(window,monkeypatch):
     monkeypatch.setattr(QDialog,"exec",lambda d:0)
     action.trigger()
     assert len(window.session.active.processing.layers)==1
+
+
+def test_filter_live_and_toolbar(window,monkeypatch):
+    from PySide6.QtWidgets import QDialog,QDialogButtonBox,QDoubleSpinBox
+    from echodzpro.processing import Operation
+    window.open_demo()
+    window.profiles.setCurrentRow(4)
+    assert not window.picking_group.isVisible()
+    window.actions["show_picking_toolbar"].trigger()
+    assert window.picking_group.isVisible()
+    def run(dialog):
+        boxes=dialog.findChildren(QDoubleSpinBox)
+        assert [b.text() for b in boxes]==["100","700","10"]
+        apply=dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Apply)
+        apply.click()
+        first,=window.session.active.processing.layers
+        boxes[1].setValue(680.5)
+        apply.click()
+        second,=window.session.active.processing.layers
+        assert second.id==first.id and second.value==(100,680.5,10)
+        return 0
+    monkeypatch.setattr(QDialog,"exec",run)
+    window.processing_panel.add(Operation.FFT_BP)
+    window.actions["undo"].trigger()
+    assert window.session.active.processing.layers[0].value==(100,700,10)
+
+
+def test_reflector_two_stage(window,qtbot):
+    window.open_demo()
+    window.profiles.setCurrentRow(4)
+    window.actions["add"].trigger()
+    window.actions["pick_smart"].trigger()
+    tool=window.plot.picking_tool
+    tool.select(0,1.25)
+    tool.select(20,1.5)
+    before=window.session.active.catalog
+    assert tool.pending is None
+    qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+    assert tool.pending and any(not b.path().isEmpty() for b in tool.bands)
+    assert window.session.active.catalog is before
+    qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+    assert window.session.active.catalog is not before
+    assert not any(b.isVisible() for b in tool.bands)
