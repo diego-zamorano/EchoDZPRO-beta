@@ -149,7 +149,7 @@ def verify_source(path, digest, checked, token=None):
     return p
 
 
-def save_project(project, path, *, token=None):
+def save_project(project, path, *, token=None, progress=None):
     """Write manifest atomically in the target directory; preserve previous file on failure."""
     if not isinstance(project, Project):
         raise TypeError("Expected Project.")
@@ -163,7 +163,10 @@ def save_project(project, path, *, token=None):
     from echodzpro.readers.seismic_extended import STREAMS, metadata as extended_metadata, reflex_info
     checked = {}
     rows = []
-    for e in project.entries:
+    entries = project.entries
+    for index, e in enumerate(entries):
+        if progress:
+            progress(f"Verifying profile {index + 1} of {len(entries)}...", index, len(entries) + 1)
         token.check()
         p = verify_source(e.path, e.profile.source.sha256, checked, token)
         if path.resolve() == p or (path.exists() and path.samefile(p)):
@@ -194,6 +197,9 @@ def save_project(project, path, *, token=None):
         manifest["annotations"]=[{"id":id,"paired":paired,"marks":[m.dump() for m in marks]} for (id,paired),marks in project._annotations.items()]
     if any("dat_metadata" in row for row in rows) or "annotations" in manifest:manifest["schema"]=4
     if project._cuts:manifest["schema"]=5
+    if progress:
+        progress("Writing project...", len(entries), len(entries) + 1)
+        token.check()
     payload = encode(manifest)
     if len(payload) > MAX_MANIFEST_BYTES:
         raise ProjectError("Project manifest exceeds byte limit.")

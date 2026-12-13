@@ -47,6 +47,23 @@ def edited(session):
     return session
 
 
+def test_save_progress_cancel_before_write(tmp_path, session):
+    from echodzpro.readers.io import CancellationToken, Cancelled
+    token = CancellationToken()
+    path = tmp_path / "previous.echo"
+    path.write_bytes(b"previous")
+    events = []
+    def observe(stage, done, total):
+        events.append((done, total))
+        if done == total - 1:
+            token.cancel()
+    with pytest.raises(Cancelled):
+        save_project(session, path, token=token, progress=observe)
+    count = len(session.entries) + 1
+    assert events == [(i, count) for i in range(count)]
+    assert path.read_bytes() == b"previous"
+
+
 def test_roundtrip(tmp_path,session):
     edited(session)
     path=save_project(session,tmp_path/"project.echo")

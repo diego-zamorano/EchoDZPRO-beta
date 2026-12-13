@@ -656,6 +656,18 @@ class MainWindow(QMainWindow):
             self.plot.clear_display_memory()
 
     def closeEvent(self,event):
+        # A modal job can still be interrupted by a programmatic window close.
+        # Keep the session alive until its caller has handled the result.
+        from PySide6.QtCore import QThread
+        pending = [thread.parent() for thread in self.findChildren(QThread)
+                   if getattr(thread.parent(), "worker", None) is thread
+                   and (thread.isRunning() or thread.parent().isVisible())]
+        if pending:
+            event.ignore()
+            for dialog in pending:
+                if dialog.worker.isRunning():
+                    dialog.reject()
+            return
         if self._confirm_discard():
             self.plot.stop()
             self.track_plot.stop_tiles()

@@ -25,7 +25,9 @@ class ImportWorker(QThread):
                 if budget is not None:
                     storage["max_profile_bytes"] = int(budget) * 1024**2
             if self.operation=="save":
-                self.result=save_project(self.project,self.path,token=self.token)
+                self.result=save_project(self.project,self.path,token=self.token,
+                    progress=lambda s,d,t:self.progress.emit(s,int(100*d/max(1,t))))
+                self.progress.emit("Project saved",100)
             elif self.operation=="append":
                 self.result=import_many(self.path,existing=self.project,mixed=True,token=self.token,dat_options=self.dat_options,**storage,
                     progress=lambda s,d,t:self.progress.emit(s,int(100*d/max(1,t))))

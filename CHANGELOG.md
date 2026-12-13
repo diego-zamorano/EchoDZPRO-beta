@@ -1,3 +1,7 @@
+# EchoDZPRO v0.44
+
+Keep the session open during cancellation of background jobs. Show progress during project verification and save.
+
 # EchoDZPRO v0.43.3
 
 Ctrl+wheel zooms the screen horizontally and Shift+wheel vertically around the pointer. The seismic depth axis shows the active conversion velocities. The recording selector fits the active filename. The left toolbar groups display, measurement, marking and capture tools. In Layers, blue marks selection, green marks an unlocked layer and orange marks a hidden layer.
