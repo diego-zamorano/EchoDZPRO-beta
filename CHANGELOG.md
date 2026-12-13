@@ -1,3 +1,7 @@
+# EchoDZPRO v0.54 GPR exports
+
+Export native radar sections as PNG or NPZ arrays. Export interpretation tables and georeferenced horizons with explicit instrument time in ns. Preserve gaps across missing radar records on exported GPS tracks.
+
 # EchoDZPRO v0.53 GPR picking
 
 Add manual and Smart Picking for GPR with an adjustable search radius in samples. Save horizons in instrument time (ns) in .echo and .epick. Keep GPR project loading from versions 0.50 through 0.52. Limit the GPR export menu to GPS products until radar interpretation exports are available.

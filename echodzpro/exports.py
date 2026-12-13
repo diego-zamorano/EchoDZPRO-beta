@@ -220,7 +220,7 @@ def export_track(p,path,*,source_crs=None,source_crs_origin=None,token=None):
         x,y=c.x,c.y; s,origin=_source(p,source_crs) if c.crs or source_crs else (None,'unknown; native coordinates only');outcrs=s
     else:raise ValueError('Use KMZ or ZIP (Shapefile bundle).')
     valid=np.isfinite(x)&np.isfinite(y); parts=_segments(valid)
-    if p.modality is Modality.SEISMICS:
+    if p.modality in (Modality.SEISMICS,Modality.GPR):
         parts=[piece for ids in parts for piece in np.split(ids,np.flatnonzero(np.diff(p.record_ids[ids])!=1)+1)]
     if not parts:raise ValueError('No valid coordinates.')
     info=metadata(p,product='GPS track',source_crs=None if s is None else s.to_string(),source_crs_origin=source_crs_origin or origin,output_crs=None if outcrs is None else outcrs.to_string(),units=['deg','deg'] if suffix=='.kmz' else [c.x_unit,c.y_unit],missing_pings=int((~valid).sum()))

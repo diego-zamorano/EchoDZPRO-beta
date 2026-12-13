@@ -14,6 +14,7 @@ for %%A in (--version --check --smoke-gui) do (
 findstr /C:"Band-pass, UTM 18S and GeoTIFF OK" "%REPORT%" >nul || goto fail
 findstr /C:"Filter preset and bathymetry OK" "%REPORT%" >nul || goto fail
 findstr /C:"RSD comparison window OK" "%REPORT%" >nul || goto fail
+findstr /C:"GPR NPZ readback OK" "%REPORT%" >nul || goto fail
 findstr /C:"Radar picking in ns OK" "%REPORT%" >nul || goto fail
 findstr /C:"GPR MHz passband and Dewow OK" "%REPORT%" >nul || goto fail
 findstr /C:"GUI smoke OK" "%REPORT%" >nul || goto fail

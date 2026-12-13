@@ -1196,8 +1196,7 @@ class MainWindow(QMainWindow):
         self.actions["measure_clear"].setEnabled(p is not None)
         for key in ("brush","annotation_erase","poi","waypoint","capture"):self.actions[key].setEnabled(p is not None)
         for key in ("save_picking","load_picking","export_picking"):
-            self.actions[key].setEnabled(active is not None and active.catalog is not None
-                                         and not (key=="export_picking" and str(p.modality)=="GPR"))
+            self.actions[key].setEnabled(active is not None and active.catalog is not None)
         self.actions["export"].setEnabled(p is not None)
         project=self.session.project
         self.actions["settings"].setEnabled(project is not None and project.has_rsd)

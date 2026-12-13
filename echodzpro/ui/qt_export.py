@@ -60,7 +60,7 @@ def export_active(window):
     kinds+=["GPS Shapefile bundle (ZIP)","GPS KMZ",*products]
     if p.modality==Modality.SIDEVU:kinds+=['SideVu plan PNG','SideVu plan GeoTIFF','SideVu plan KMZ']
     if p.modality == Modality.GPR:
-        kinds = [kind for kind in kinds if kind.startswith("GPS ")]
+        kinds = ["GPR PNG (native grid)", "GPR arrays (NPZ)", *kinds[1:]]
     title = "Export GPR" if p.modality == Modality.GPR else "Export seismic" if seismic else "Export RSD"
     kind,ok=QInputDialog.getItem(window,title,'Product:',kinds,0,False)
     if not ok:return
@@ -98,7 +98,7 @@ def export_active(window):
                 "extended text. External readers ignoring the mask will see zeros.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel)!=QMessageBox.StandardButton.Yes:return
-        ext={**products,"Seismic PNG (native grid)":".png","Original SEG-Y":".sgy","Filtered SEG-Y":".sgy",'Acoustic display PNG':'.png','GPS Shapefile bundle (ZIP)':'.zip','GPS KMZ':'.kmz','SideVu plan PNG':'.png','SideVu plan GeoTIFF':'.tif','SideVu plan KMZ':'.kmz'}[kind]
+        ext={**products,"GPR PNG (native grid)":".png","GPR arrays (NPZ)":".npz","Seismic PNG (native grid)":".png","Original SEG-Y":".sgy","Filtered SEG-Y":".sgy",'Acoustic display PNG':'.png','GPS Shapefile bundle (ZIP)':'.zip','GPS KMZ':'.kmz','SideVu plan PNG':'.png','SideVu plan GeoTIFF':'.tif','SideVu plan KMZ':'.kmz'}[kind]
         suggested=e.path.with_name(e.path.stem+'_'+p.source.stream.replace(':','_')+('_plan' if kind.startswith('SideVu plan') else '_gps' if kind.startswith('GPS') else '_interpretation' if kind in products else '_filtered' if kind=='Filtered SEG-Y' else '_original' if kind=='Original SEG-Y' else '')+ext)
         path,ok=QFileDialog.getSaveFileName(window,'Export to new file',str(suggested),f'{ext[1:].upper()} (*{ext})')
         if not path:return
@@ -106,6 +106,10 @@ def export_active(window):
         if not Path(path).suffix:path+=ext
         if Path(path).suffix.lower()!=ext:raise ValueError('Output filename extension does not match product.')
         def job(token,progress):
+            if kind.startswith("GPR "):
+                from echodzpro.radar_products import export_radar
+                return export_radar(p,path,stack=e.processing,palette=pal,levels=levels,inverse=inverse,
+                                    token=token,progress=progress)
             if kind in products:
                 from echodzpro.products import export_interpretation
                 return export_interpretation(p,path,catalog=e.catalog,marks=marks,pair=pair,
@@ -146,7 +150,7 @@ def export_picking(window):
             raise ValueError("Select a horizon with picks.")
         formats={"XYZ text (*.txt)":".txt","Google Earth (*.kmz)":".kmz",
                  "Shapefile bundle (*.zip)":".zip"}
-        vertical="two-way time (ms)" if entry.catalog.unit=="ms" else "acoustic depth (m)"
+        vertical={"ns":"instrument two-way time (ns)","ms":"two-way time (ms)","m":"acoustic depth (m)"}[entry.catalog.unit]
         result=parameters(window,f"Export Picking | P{horizon.id} {horizon.name}",[
             ("Format",formats,".txt"),("Points to keep (%)",100.,.1,100.)],
             f"Z represents {vertical}. 100% keeps every located pick. "

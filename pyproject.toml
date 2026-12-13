@@ -1,6 +1,6 @@
 [project]
 name = "echodzpro"
-version = "0.53.0"
+version = "0.54.0"
 requires-python = "==3.13.5"
 dependencies = ["PySide6==6.8.3", "pyqtgraph==0.13.7", "numpy==2.3.5", "scipy==1.17.0", "pyproj==3.7.2", "rasterio==1.5.0", "Pillow==12.3.0", "pyshp==2.3.1"]
 

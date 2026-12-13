@@ -77,3 +77,13 @@ def check_runtime():
     if c.unit != "ns" or not np.isnan(values[10]) or not np.allclose(np.delete(values,10),250):
         raise RuntimeError("Radar picking failed")
     print("Radar picking in ns OK")
+
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from echodzpro.radar_products import export_radar
+    with TemporaryDirectory() as tmp:
+        path = export_radar(p, Path(tmp)/"grid.npz")
+        with np.load(path, allow_pickle=False) as archive:
+            if not np.array_equal(archive["original"],a,equal_nan=True) or archive["time_ns"][20]!=250:
+                raise RuntimeError("GPR array readback failed")
+    print("GPR NPZ readback OK")

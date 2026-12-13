@@ -129,6 +129,9 @@ def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=No
                   output_crs="EPSG:4326" if suffix==".kmz" else source_crs,
                   missing="Blank CSV fields or NaN. GIS omits points without locations or picks.",
                   vertical="Depth relative to acoustic origin. TWT in ms. SideVu signed slant range.")
+    if p.modality is Modality.GPR:
+        from .radar_products import radar_reference
+        info.update(radar_reference(p))
     if horizon_id is not None:
         horizon=catalog.get(horizon_id)
         info.update(horizon=horizon.name,color=horizon.color,percent=percent,unit=catalog.unit)
@@ -152,7 +155,9 @@ def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=No
         count=0
         if suffix==".txt":
             with q.open("w",encoding="utf8",newline="") as f:
-                z="TWT_ms" if catalog.unit=="ms" else "Depth_m"
+                z={"ns":"Instrument_TWT_ns","ms":"TWT_ms","m":"Depth_m"}[catalog.unit]
+                if catalog.unit=="ns":
+                    f.write(f"# source_sha256={p.source.sha256} stream={p.source.stream} dt_ns={info['dt_ns']} percent={percent}\n")
                 f.write(f"# X\tY\t{z}  CRS={source_crs}  P{horizon_id}\n")
                 for row in rows():
                     f.write(f"{row[7]}\t{row[8]}\t{row[3]}\n")
@@ -160,9 +165,10 @@ def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=No
         elif suffix==".csv":
             with q.open("w",encoding="utf-8-sig",newline="") as f:
                 writer=csv.writer(f)
-                writer.writerow(FIELDS)
+                extra=("vertical","t0_ns","dt_ns") if p.modality is Modality.GPR else ()
+                writer.writerow(FIELDS+extra)
                 for r in rows():
-                    writer.writerow(r)
+                    writer.writerow(r+tuple(info[k] for k in extra))
                     count+=1
         elif suffix==".mat":
             from scipy.io import savemat

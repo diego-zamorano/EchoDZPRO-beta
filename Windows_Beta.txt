@@ -1,4 +1,4 @@
-EchoDZPRO 0.53 - Windows x64 - 2D ground radar preview
+EchoDZPRO 0.54 - Windows x64 - 2D ground radar preview
 
 Extract the complete ZIP to a writable local folder. Keep _internal beside
 EchoDZPRO.exe. Open EchoDZPRO.exe to start. No separate Python installation
