@@ -6,4 +6,10 @@ En Windows 10.0.26300.10253 el ejecutable verificó el inventario de 101 requisi
 
 El ZIP binario contiene 1015 archivos y ocupa 160906756 bytes. Su SHA-256 es 77AE6D1426ADA02144C107C83A171DC415073AAFFF05B40AF8AE4E00834BC9B2.
 
-Pendiente la prueba independiente en Windows limpio indicada en Windows_Beta.txt. Se requiere el informe de Verify_Windows.bat y el resultado manual de apertura, navegación y reapertura de un proyecto. El entorno de compilación aislado comparte el sistema operativo del equipo de desarrollo. Queda pendiente la aceptación de la RC 2D antes de pasar a 3D.
+## Validación independiente aceptada el 13 de diciembre de 2026
+
+El informe externo informe-18420.txt corresponde a EchoDZPRO 0.48 en Windows 10.0.19044.3086. El usuario confirmó que el equipo no tenía Python ni MATLAB y que pudo realizar todas las operaciones consultadas, incluidas la apertura de archivos reales, la aplicación de filtros y el guardado y reapertura de proyectos. La prueba manual se registra como confirmación del usuario.
+
+El verificador informó PASS para inventario, pasabanda, UTM 18S, GeoTIFF y arranque gráfico. Las huellas SHA-256 de ambos archivos sintéticos coinciden con las del kit local. Se leyeron 512 registros RSD en cuatro canales sin registros desconocidos y 128 trazas TXT de 256 muestras a 8000 Hz sin rechazos. El indicador reference_verified=false corresponde al chequeo de inventario sin el ZIP MATLAB externo.
+
+Se cierra la prueba de la beta en el segundo equipo. La aceptación de la candidata 2D requiere revisar por separado la evidencia de los requisitos y los límites científicos antes de iniciar 3D.
