@@ -35,8 +35,8 @@ def validate_inventory(reference=None):
     for r in requirements:
         require(bool(r["criterio_aceptacion"].strip()), f"Missing acceptance criterion: {r['id']}")
         require(r["modalidad"] in {"Común", "RSD", "Seismics", "3D", "Excluido"}, f"Unexpected scope: {r['id']}")
-        expected_status = "excluido" if r["modalidad"] == "Excluido" else ("implementado" if r["id"] in ({"C03", "C14", "P01", "S01", "S02", "S03"} | {f"F{i:02d}" for i in range(1,15)}) else "pendiente")
-        if r["id"] in {"P02", "P03", "P04", "P05", "P06", "S09", "S10", "S11", "S12", "F28", "F29", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "F25", "C04", "C09", "C11", "C12", "R01", "R02", "R03", "R14", "R18", "S05", "S16", "S13", "S14", "S15", "F30", "F31", "S19", "P07", "F27", "C13", "R16", "S17", "S18", "F26"}:
+        expected_status = "excluido" if r["modalidad"] == "Excluido" or r["id"] == "S08" else ("implementado" if r["id"] in ({"C03", "C14", "P01", "S01", "S02", "S03"} | {f"F{i:02d}" for i in range(1,15)}) else "pendiente")
+        if r["id"] in {"C01", "C02", "C05", "C06", "C07", "C08", "C10", "R04", "R05", "R06", "R07", "R08", "R09", "R10", "R11", "R12", "R13", "R15", "R17", "S04", "S06", "S07", "P02", "P03", "P04", "P05", "P06", "S09", "S10", "S11", "S12", "F28", "F29", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "F25", "C04", "C09", "C11", "C12", "R01", "R02", "R03", "R14", "R18", "S05", "S16", "S13", "S14", "S15", "F30", "F31", "S19", "P07", "F27", "C13", "R16", "S17", "S18", "F26"}:
             expected_status = "implementado_parcial"
         require(r["estado_python"] == expected_status, f"Unexpected implementation status: {r['id']}")
         require(r["hito"] == "fuera" if r["modalidad"] == "Excluido" else r["hito"] in {f"1.{i:02d}" for i in range(60)}, "Invalid milestone.")

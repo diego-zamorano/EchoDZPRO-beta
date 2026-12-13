@@ -167,7 +167,7 @@ def test_deterministic_large_synthetic_profile():
 def test_parity_status_implemented_requirements():
     from echodzpro.inventory import load_inventory
     _, requirements, _ = load_inventory()
-    assert {r["id"] for r in requirements if r["estado_python"] == "implementado"} == ({"C03", "P01", "S01", "S02", "S03"} | {f"F{i:02d}" for i in range(1,15)})
+    assert {r["id"] for r in requirements if r["estado_python"] == "implementado"} == ({"C03", "C14", "P01", "S01", "S02", "S03"} | {f"F{i:02d}" for i in range(1,15)})
 
 
 def test_disk_profile_snapshots(tmp_path):

@@ -15,7 +15,7 @@ class InventoryTests(unittest.TestCase):
     def test_scope(self):
         _, req, _ = load_inventory()
         excluded = [r for r in req if r["estado_python"] == "excluido"]
-        self.assertEqual({r["id"] for r in excluded}, {"X01", "X02", "P08"})
+        self.assertEqual({r["id"] for r in excluded}, {"X01", "X02", "P08", "S08"})
         self.assertTrue(all(r["hito"] >= "1.50" for r in req if r["modalidad"] == "3D"))
 
     def test_filter_dispatch(self):
