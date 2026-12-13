@@ -87,3 +87,13 @@ def check_runtime():
             if not np.array_equal(archive["original"],a,equal_nan=True) or archive["time_ns"][20]!=250:
                 raise RuntimeError("GPR array readback failed")
     print("GPR NPZ readback OK")
+
+    from echodzpro.filter_examples import CHOICES,example,settings
+    from echodzpro.filter_guide import GUIDE,explain
+    for op in CHOICES:
+        if not GUIDE[op] or not all(explain(op,label) for label in settings(op)[0]):
+            raise RuntimeError(f"Incomplete guide for {op}")
+        a,b,_ = example(op)
+        if a.shape!=b.shape or not np.isfinite(b).any() or np.allclose(a,b,equal_nan=True):
+            raise RuntimeError(f"Filter example failed for {op}")
+    print("Interactive filter examples OK",len(CHOICES))

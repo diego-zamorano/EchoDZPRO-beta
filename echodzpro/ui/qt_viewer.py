@@ -321,6 +321,7 @@ class ProfilePlot(pg.PlotWidget):
                 self._axis_signature=None
             self._catalog=None
             self._reference_bottom=None
+            self._distance_source=None
             self._distance=None
             self._level_sample=None
             self._auto_contrast_sample=None
@@ -333,6 +334,7 @@ class ProfilePlot(pg.PlotWidget):
                 self.set_palette(name,inv)
                 if p.modality in (Modality.SEISMICS,Modality.GPR):
                     self._distance,self._distance_note=cumulative_distance(p)
+                    self._distance_source=(p,p.coordinates.crs if p.coordinates else None)
             self.pair=pair
             if self._preview_cache.profile is not p or self._preview_cache.stack != processing:
                 self._preview_cache.clear()

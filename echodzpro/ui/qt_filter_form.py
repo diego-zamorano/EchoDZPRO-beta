@@ -7,10 +7,11 @@ class CompactNumber(QDoubleSpinBox):
     def textFromValue(self, value):
         locale=self.locale()
         text=super().textFromValue(value)
+        if not self.decimals():return text
         return text.rstrip(locale.zeroDigit()).removesuffix(locale.decimalPoint())
 
 
-def parameters(parent,title,fields,note="",validate=None,on_apply=None):
+def parameters(parent,title,fields,note="",validate=None,on_apply=None,*,example_rate=None):
     if not fields:
         if validate:validate(())
         return ()
@@ -55,6 +56,8 @@ def parameters(parent,title,fields,note="",validate=None,on_apply=None):
     layout.addWidget(error)
     dismiss=QDialogButtonBox.Close if on_apply else QDialogButtonBox.Cancel
     buttons=QDialogButtonBox(QDialogButtonBox.Apply | dismiss)
+    from .qt_filter_info import info_button
+    info_button(buttons,title,lambda:tuple(read() for read in readers),example_rate)
     layout.addWidget(buttons)
     buttons.rejected.connect(dialog.reject)
     result=None

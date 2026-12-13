@@ -110,12 +110,12 @@ def _projected_bin_csv(path, nt, crs, token):
     from pyproj import CRS
     from pyproj.exceptions import CRSError
     try:
-        projection = CRS.from_user_input(crs)
+        projection = CRS.from_user_input(crs) if crs else None
     except (CRSError, ValueError) as exc:
         raise InvalidRecording("Invalid projected CRS.") from exc
-    if not projection.is_projected or any(
+    if projection is not None and (not projection.is_projected or any(
         axis.unit_name not in ("metre", "meter") for axis in projection.axis_info[:2]
-    ):
+    )):
         raise InvalidRecording("BIN coordinates require a projected CRS in metres.")
     xyz = np.empty((nt, 3), dtype=float)
     count = 0
@@ -132,14 +132,14 @@ def _projected_bin_csv(path, nt, crs, token):
     if count != nt or not np.isfinite(xyz).all():
         raise InvalidRecording("Expected one finite E,N,Z row per BIN trace.")
     return NativeCoordinates(xyz[:,0], xyz[:,1], x_unit="m", y_unit="m",
-                             z=xyz[:,2], z_unit="m", crs=projection.to_string())
+                             z=xyz[:,2], z_unit="m", crs=projection.to_string() if projection else None)
 
 
 def _gps(path,nt,coords,axes,csv_path,crs,token,dat_metadata,reverse_csv):
     if dat_metadata is not None:return _restore(dat_metadata)
     if csv_path is None and (coords is None or coords.crs is None):
         csv_path=sibling(path,".csv")
-    if csv_path and crs and Path(path).suffix.lower() == ".bin":
+    if csv_path and (crs or str(csv_path).lower().endswith("_utm.csv")) and Path(path).suffix.lower() == ".bin":
         return _projected_bin_csv(csv_path, nt, crs, token), axes
     if csv_path:
         rows=np.asarray(read_csv(csv_path,nt,token),dtype=float)

@@ -1,3 +1,7 @@
+# EchoDZPRO v0.54.1 Filter Info and coordinate settings
+
+Add 63 interactive teaching examples with synthetic trace, section and spectrum comparisons. Default unassigned geographic coordinates to WGS 84 in the UI. Support local per-profile reference choices, compact raw sampling confirmation and optional manual CSV pairing. Enable saving GPR projects from File.
+
 # EchoDZPRO v0.54 GPR exports
 
 Export native radar sections as PNG or NPZ arrays. Export interpretation tables and georeferenced horizons with explicit instrument time in ns. Preserve gaps across missing radar records on exported GPS tracks.

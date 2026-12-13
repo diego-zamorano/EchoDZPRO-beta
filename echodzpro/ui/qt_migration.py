@@ -47,6 +47,9 @@ def configure(panel, op, previous):
     error.setWordWrap(True)
     form.addRow(error)
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    from .qt_filter_info import info_button
+    info_button(buttons,op,lambda:tuple(f.currentIndex() if i==3 else int(f.isChecked()) if i==6
+                                        else float(f.text()) for i,f in enumerate(fields)))
     form.addRow(buttons)
     buttons.rejected.connect(dialog.reject)
 

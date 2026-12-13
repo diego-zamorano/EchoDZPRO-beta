@@ -117,14 +117,21 @@ class TrackMap(pg.PlotWidget):
         layout.addLayout(row)
         self.update_attribution()
 
+    def source_reference(self,p):
+        from .coordinate_settings import reference
+        return reference(p,self.owner.session.project,self.map_settings)
+
     def set_txt_wgs84(self, enabled):
+        from .coordinate_settings import key
         entry = self.owner.session.active
         if not entry or entry.profile.source.stream != "bubbles:txt":
             return
         for e in self.owner.session.entries:
             if native_txt(e.profile):
+                self.map_settings.remove(key(e.profile))
                 self.map_settings.setValue("txt/" + e.profile.source.sha256, bool(enabled))
         self.map_settings.sync()
+        self.owner.refresh()
         for view in dict.fromkeys((self, self.owner.track_plot)):
             view.refresh_tracks()
 
@@ -200,9 +207,8 @@ class TrackMap(pg.PlotWidget):
         session=self.owner.session
         active=session.active
         pair=self.owner.plot.pair
-        confirmed = frozenset(e.profile.source.sha256 for e in session.entries
-                              if e.profile.source.stream == "bubbles:txt" and
-                              self.map_settings.value("txt/" + e.profile.source.sha256, False, type=bool))
+        references = {e.profile:self.source_reference(e.profile) for e in session.entries}
+        confirmed = frozenset(p.source.sha256 for p,code in references.items() if code=="EPSG:4326")
         if self.txt_button is not None:
             p = active.profile if active else None
             show = bool(p and native_txt(p))
@@ -219,7 +225,7 @@ class TrackMap(pg.PlotWidget):
                     f"Use WGS 84 on both maps for all {len(group)} open TXT file(s) without a declared CRS. "
                     "Only enable if their datum is WGS 84. Remembered by file on this computer. "
                     "Online maps request visible tiles.")
-        signature=(tuple(e.profile for e in session.entries),active.id if active else None,session.project.rsd_crs if session.project else None,self.provider,self.basemap,pair,confirmed)
+        signature=(tuple(e.profile for e in session.entries),active.id if active else None,session.project.rsd_crs if session.project else None,self.provider,self.basemap,pair,tuple(references.values()))
         if signature==self._signature:
             self.update_viewport()
             self.refresh_marks()
@@ -236,7 +242,7 @@ class TrackMap(pg.PlotWidget):
         self._profile_tracks={}
         self._last_box=None
         self._last_hover=None
-        self._tracks,self.projected=project_tracks(session.entries,active,session.project,self._track_cache,confirmed)
+        self._tracks,self.projected=project_tracks(session.entries,active,session.project,self._track_cache,references=references)
         self._txt_extent = None
         self.getViewBox().setAspectLocked(self.projected)
         p=self.owner.plot
@@ -463,6 +469,7 @@ class LargeMap(QDialog):
         layout=QVBoxLayout(self)
         layout.addWidget(QLabel("Green: start; red: end / viewport. Click a track to select/navigate."))
         self.map=TrackMap(window)
+        self.map.map_settings=window.track_plot.map_settings
         self.map.follow=False
         layout.addWidget(self.map,1)
         self.map.add_controls(layout)

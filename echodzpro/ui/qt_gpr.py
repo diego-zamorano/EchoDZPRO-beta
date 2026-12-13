@@ -10,17 +10,28 @@ def acquisition_settings(parent,path):
     form.addRow(QLabel(path.name))
     samples = QLineEdit()
     interval = QLineEdit()
-    gps = QCheckBox("Embedded latitude and longitude use WGS 84")
+    from collections import Counter
+    from echodzpro.readers.gpr_txt import _HEADER, _HEX
+    with path.open("rb") as f:
+        head = f.read(512*1024)
+    lengths = Counter()
+    for header in _HEADER.finditer(head):
+        payload = _HEX.match(head,header.end())
+        if payload and payload.end()<len(head) and len(payload[0])%8==0:
+            lengths[len(payload[0])//8] += 1
+    if lengths:
+        samples.setText(str(lengths.most_common(1)[0][0]))
+    if samples.text()=="1024":
+        interval.setText("12.5")
     preset = QPushButton("Use Cipreses 2024 settings")
     def apply_preset():
         samples.setText("1024")
         interval.setText("12.5")
-        gps.setChecked(True)
     preset.clicked.connect(apply_preset)
     form.addRow(preset)
     form.addRow("Samples per trace",samples)
     form.addRow("Sample interval (ns)",interval)
-    form.addRow(gps)
+    form.addRow(QLabel("GPS defaults to WGS 84. Change it in Settings."))
     form.addRow(QLabel("Embedded GPS only. Missing samples remain NoData."))
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     values = {}
@@ -41,7 +52,7 @@ def acquisition_settings(parent,path):
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted and values:
-        return dict(values,gps_crs="EPSG:4326" if gps.isChecked() else None)
+        return dict(values,gps_crs=None)
 
 
 def display_settings(parent,current):

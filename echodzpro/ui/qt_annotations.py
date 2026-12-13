@@ -73,11 +73,7 @@ class AnnotationTool:
                     mark=Mark(self.mode,self.color,(xy,),label[:128])
                     if self.mode=="waypoint":
                         from echodzpro.waypoints import write_waypoint
-                        from echodzpro.rsd_crs import effective_rsd_crs
-                        crs=effective_rsd_crs(p,self.owner.session.project)
-                        if (not crs and p.source.stream=="bubbles:txt" and c.x_unit==c.y_unit=="deg"
-                                and self.owner.track_plot.map_settings.value("txt/"+p.source.sha256,False,type=bool)):
-                            crs="EPSG:4326"
+                        crs=self.owner.track_plot.source_reference(p)
                         sample=None
                         title="Save surface GPS waypoint"
                         if str(p.modality)=="SideVu":

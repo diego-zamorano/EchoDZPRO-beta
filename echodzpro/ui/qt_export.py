@@ -29,12 +29,8 @@ class ExportDialog(QDialog):
 def _crs(window,p):
     if p.coordinates is None:raise ValueError('No coordinates.')
     if p.coordinates.crs:return p.coordinates.crs
-    from echodzpro.rsd_crs import effective_rsd_crs
-    s=effective_rsd_crs(p,window.session.project)
+    s=window.track_plot.source_reference(p)
     if s:return s
-    if (p.source.stream=="bubbles:txt" and p.coordinates.x_unit==p.coordinates.y_unit=="deg"
-            and window.track_plot.map_settings.value("txt/"+p.source.sha256,False,type=bool)):
-        return "EPSG:4326"
     s,ok=QInputDialog.getText(window,'Source CRS','No source CRS assigned. Enter a verified horizontal CRS for this export only:')
     if not ok or not s.strip():raise Cancelled('No source CRS supplied.')
     return s.strip()
@@ -67,9 +63,11 @@ def export_active(window):
     try:
         pal=window.plot._palette;levels=window.plot._levels;inverse=window.plot._palette_inverse
         from echodzpro.rsd_crs import effective_rsd_crs, is_rsd
-        source=effective_rsd_crs(p,window.session.project)
+        source=window.track_plot.source_reference(p)
         origin=("project RSD "+window.session.project.rsd_crs_origin
                 if source and is_rsd(p) and p.coordinates.crs is None else None)
+        if source and p.coordinates and not p.coordinates.crs and not is_rsd(p):
+            origin="profile settings or WGS 84 default"
         target=None;catalog=None;resolution=.25;depth_grid=None
         marks=window.plot.annotation_tool.marks()
         reverse=window.plot.seismic_display.reverse_polarity

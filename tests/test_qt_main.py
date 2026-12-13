@@ -207,7 +207,8 @@ def test_processing_panel(window):
 def test_native_track_demo(window):
     window.open_demo()
     assert window.track_plot.isVisible()
-    assert "CRS unknown" in window.map_notice.text()
+    assert "Local XY" in window.map_notice.text()
+    assert not window.track_plot.projected and not window.track_plot.tiles.enabled
 
 
 def test_close_releases_session_and_timer(window,qtbot):
@@ -720,6 +721,7 @@ def test_bubbles_import_and_toolbar(window,tmp_path,monkeypatch):
     assert actions[0].isEnabled() and not actions[1].isEnabled()
 
 def test_dat_and_annotation_controls(window,tmp_path,monkeypatch):
+    window.actions["advanced_import"].setChecked(True)
     from test_bubbles_dat import make,gps
     from PySide6.QtWidgets import QFileDialog,QInputDialog,QMessageBox,QToolButton,QWidget
     from echodzpro.annotations import Mark
@@ -844,6 +846,7 @@ def test_seismic_gain_panel(window):
 
 
 def test_bin_utm_dialog_and_cancel(window, tmp_path, monkeypatch):
+    window.actions["advanced_import"].setChecked(True)
     import numpy as np
     from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
     path = tmp_path / "line.bin"
@@ -869,6 +872,7 @@ def test_bin_utm_dialog_and_cancel(window, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("answer", ["Cancel", "No", "Yes"])
 def test_dat_latlon_direction(window, tmp_path, monkeypatch, answer):
+    window.actions["advanced_import"].setChecked(True)
     from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
     from test_bubbles_dat import make
     path, _ = make(tmp_path)
@@ -908,8 +912,10 @@ def test_txt_wgs84_maps(window, tmp_path, monkeypatch, qtbot):
     project = import_recording(make(tmp_path)).project
     profile = project.entries[0].profile
     window.attach_project(project)
-    assert not track.projected and not track.tiles.enabled
+    assert track.projected and track.tiles.enabled
     assert track.txt_button.isVisible()
+    track.txt_button.click()
+    assert not track.projected and not track.tiles.enabled
     track.txt_button.click()
     assert track.projected and track.tiles.enabled
     assert profile.coordinates.crs is None

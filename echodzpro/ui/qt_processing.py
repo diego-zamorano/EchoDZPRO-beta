@@ -71,6 +71,8 @@ class ProcessingPanel:
             if op in PARAMS or op is Operation.GAIN:
                 self.seismic_actions.append(action)
         menu.addSeparator()
+        from .qt_filter_info import show_info
+        self.info_action=menu.addAction("Filter Info...",lambda:show_info(window))
         self.paste_action=menu.addAction("Paste filters from...",self.paste_filters)
         self.save_preset = menu.addAction("Save filter preset...",lambda: self.preset(True))
         self.load_preset = menu.addAction("Append filter preset...",lambda: self.preset(False))
@@ -369,7 +371,7 @@ class ProcessingPanel:
             return parameters(self.window,op,list(zip(PARAMS[op],initial,lo,hi)),
                               (f"Interval {1e9/fs:g} ns   |   Nyquist {fs/2e6:g} MHz" if op in radar.PARAMS
                                else f"Sample rate {fs:g} Hz   |   Nyquist {fs/2:g} Hz"),
-                              lambda values:module.validate(op,values,fs,p.shape[0]),on_apply=publish)
+                              lambda values:module.validate(op,values,fs,p.shape[0]),on_apply=publish,example_rate=fs)
         except (ValueError,TypeError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
             return None

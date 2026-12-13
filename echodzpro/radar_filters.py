@@ -109,6 +109,21 @@ def moving(x,w,median=False,shorten=True):
     return np.concatenate([np.nanmedian(windows[i:i+step],axis=1) for i in range(0,n,step)])
 
 
+def spectral_weight(op,p,freq):
+    lo,hi,w = p
+    if op==BAND:
+        if not w:
+            mask = (freq>=lo)&(freq<=hi)
+        else:
+            def ramp(t):
+                return .5-.5*np.cos(np.pi*np.clip(t,0,1))
+            mask = ramp((freq-lo+w)/w)*ramp((hi+w-freq)/w)
+    else:
+        mask = np.zeros_like(freq)
+        mask[1:] = 1/np.sqrt(1+(lo/freq[1:])**(2*w))/np.sqrt(1+(freq[1:]/hi)**(2*w))
+    return mask
+
+
 def _trace(x,op,p,dt):
     n = len(x)
     if op==DC:
@@ -131,16 +146,7 @@ def _trace(x,op,p,dt):
         pad = min(n-1,4096,max(1,math.ceil(3000/(dt*lo))))
         z = np.pad(x,pad,mode="reflect")
         freq = np.fft.rfftfreq(len(z),dt/1000)
-        if op==BAND:
-            if not w:
-                mask = (freq>=lo)&(freq<=hi)
-            else:
-                def ramp(t):
-                    return .5-.5*np.cos(np.pi*np.clip(t,0,1))
-                mask = ramp((freq-lo+w)/w)*ramp((hi+w-freq)/w)
-        else:
-            mask = np.zeros_like(freq)
-            mask[1:] = 1/np.sqrt(1+(lo/freq[1:])**(2*w))/np.sqrt(1+(freq[1:]/hi)**(2*w))
+        mask = spectral_weight(op,p,freq)
         return np.fft.irfft(np.fft.rfft(z)*mask,n=len(z))[pad:pad+n]
     if op not in (SPIKE,PREDICT):
         raise ValueError("Unsupported radar filter.")

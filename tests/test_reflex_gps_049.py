@@ -20,6 +20,7 @@ def test_reflex_gps_order(qtbot, tmp_path, monkeypatch, choice, processed):
     csv.write_text("-50,-73,180,1\n-51,-74,181,2\n-52,-75,182,3\n")
     original = read_extended(p, csv_path="")
     window = MainWindow()
+    window.actions["advanced_import"].setChecked(True)
     qtbot.addWidget(window)
     window.track_plot.set_provider("none")
     monkeypatch.setattr(QFileDialog,"getOpenFileNames",lambda *a: ([str(p)],""))

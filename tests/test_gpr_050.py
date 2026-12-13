@@ -100,6 +100,8 @@ def test_cipreses_window_and_project(tmp_path,qtbot,monkeypatch):
     out = save_project(window.session.project,tmp_path/"a1.echo")
     restored = reopen_rsd(out,mixed=True).project.entries[0].profile
     assert restored.source == profile.source
-    assert restored.coordinates.crs == "EPSG:4326"
+    assert restored.coordinates.crs is None
+    assert window.track_plot.source_reference(restored) == "EPSG:4326"
+    assert window.actions["save_project"].isEnabled()
     np.testing.assert_array_equal(restored.amplitudes,profile.amplitudes)
     np.testing.assert_array_equal(restored.sample_axes[0].values,profile.sample_axes[0].values)

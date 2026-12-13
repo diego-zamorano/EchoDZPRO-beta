@@ -112,7 +112,7 @@ def follow_bounds(box,*,factor=2.5,minimum=0.):
     return ((cx-w/2,cx+w/2),(cy-h/2,cy+h/2))
 
 
-def project_tracks(entries, active, project, cache=None, txt_wgs84=()):
+def project_tracks(entries, active, project, cache=None, txt_wgs84=(), *, references=None):
     """One map frame at a time. Explicitly referenced tracks may share
     Web Mercator; unreferenced tracks remain in their own native frame.
     Unknown coordinates must never be interpreted as a known CRS.
@@ -123,6 +123,7 @@ def project_tracks(entries, active, project, cache=None, txt_wgs84=()):
     entries=tuple(entries)
     cache={} if cache is None else cache
     def map_crs(p):
+        if references is not None:return references[p]
         native = effective_rsd_crs(p, project)
         if (not native and p.source.stream == "bubbles:txt" and p.source.sha256 in txt_wgs84
                 and p.coordinates is not None and p.coordinates.x_unit == p.coordinates.y_unit == "deg"):

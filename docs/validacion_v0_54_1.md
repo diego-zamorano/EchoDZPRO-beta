@@ -1,0 +1,17 @@
+# v0.54.1 — ayuda de filtros y apertura simplificada
+
+Processing > Filter Info permite explorar 63 casos incluyendo las cinco modalidades de exclusión de trazas. El botón Info de los formularios abre ejemplos independientes con los parámetros actuales cuando son compatibles. Reset example recupera los valores didácticos. Para operaciones de aplicación directa sin formulario se utiliza la biblioteca. La vista no escribe sobre capas ni proyectos.
+
+Se revisaron las fichas filterInfoData352 de SonarDZPRO. Las fichas nuevas están en inglés y describen el algoritmo implementado. Se comparan dos secciones con la misma escala de color, una traza seleccionable y su espectro. La casilla de diferencia cambia la sección derecha. En los filtros espectrales, la respuesta verde usa las funciones de ponderación del procesador y se escala al pico mayor. No es una amplitud observada. Los ejemplos se limitan a 1024 muestras y 25 trazas. Una ventana válida para un perfil real puede exceder la demostración. No se certifica equivalencia visual con MATLAB.
+
+Las coordenadas angulares sin datum usan WGS84 por indicación del usuario. Para coordenadas métricas sin referencia se conserva XY hasta seleccionar zona y hemisferio. El BIN de Dickson confirmado se identifica por SHA-256 para la interpretación EPSG:32718. Settings > Profile coordinate reference cambia la interpretación local de referencias ausentes. RSD mantiene su configuración de proyecto. Una referencia ya declarada se respeta. Estas preferencias locales no reescriben el archivo de adquisición ni viajan como metadatos originales en .echo. Esri requiere una referencia utilizable y coordenadas válidas y solicita las teselas visibles.
+
+La apertura simple de SEG-Y y ReflexW usa las coordenadas internas. La asociación externa opcional se solicita al activar Settings > Ask about optional GPS files on open. BIN y DAT sin muestreo declarado requieren una confirmación. La posición final en un CSV de nombre coincidente _UTM o _LatLon sirve para sugerir las muestras del BIN si la división es exacta. El lector comprueba el archivo completo. El radar TXT propone la longitud más frecuente observada al inicio y permite verificar el intervalo instrumental. Se habilitó el guardado de proyectos GPR desde File.
+
+## Verificación en Windows x64
+
+Python 3.13.5, Qt nativo y PyInstaller 6.12.0. La primera ejecución acumulada tuvo 984 aprobadas y siete fallos de expectativas anteriores. Se ajustaron seis casos para activar explícitamente la asociación GPS opcional de ReflexW y uno para comprobar Local XY y teselas apagadas. Se agregaron los casos de apertura rápida con y sin procesamiento y la verificación con BIN reales. La ejecución completa final pasó 994 pruebas en 265,30 s sin fallos ni omisiones.
+
+Se comprobaron el cálculo de las 63 fichas en el ejecutable y el cambio interactivo dentro de la interfaz de desarrollo. La prueba de Info modificó el ejemplo de pasabanda a 200 Hz y conservó los parámetros y el historial originales. Se inspeccionó la captura del pasabanda. No se revisó visualmente cada combinación de parámetros. Se comprobó que se proponen 3920 muestras en tres BIN y 7920 en el BIN de Dickson de 8287 trazas. Se verificó su proyección sin consultas externas de teselas en esas pruebas.
+
+La demostración extraída y el arranque gráfico pasaron. Los informes JSON de lectura para A1, Dickson y tres RSD coincidieron con las fuentes y los archivos conservaron sus SHA-256. No se ensayó en otro PC.

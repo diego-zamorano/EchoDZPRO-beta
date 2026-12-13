@@ -97,10 +97,7 @@ def _fft_params(op,p,nyq):
 def _butter_params(op,p,nyq):
     return p if op=="Butterworth Band-pass" else (0,p[0],p[1]) if op=="Butterworth Low-pass" else (p[0],nyq,p[1])
 
-def _spectral(op,p,fs,a):
-    n=a.shape[0]; pad=min(n-1,max(32,math.floor(.05*n+.5)))
-    nfft=1<<(n+2*pad-1).bit_length()
-    f=np.fft.rfftfreq(nfft,1/fs); nyq=fs/2
+def spectral_weight(op,p,f,nyq):
     if op.startswith("FFT"):
         lo,hi,t=_fft_params(op,p,nyq); ramp=(hi-lo)*t/100
         w=((f>=lo)&(f<=hi)).astype(float)
@@ -121,6 +118,14 @@ def _spectral(op,p,fs,a):
             if op!="Butterworth High-pass":w/=np.sqrt(1+(f/hi)**(2*o))
             if op!="Butterworth Low-pass":
                 w[1:]/=np.sqrt(1+(lo/f[1:])**(2*o));w[0]=0
+    return w
+
+
+def _spectral(op,p,fs,a):
+    n=a.shape[0]; pad=min(n-1,max(32,math.floor(.05*n+.5)))
+    nfft=1<<(n+2*pad-1).bit_length()
+    f=np.fft.rfftfreq(nfft,1/fs); nyq=fs/2
+    w=spectral_weight(op,p,f,nyq)
     ext=np.pad(a,((pad,pad),(0,0)),mode="reflect")
     return np.fft.irfft(np.fft.rfft(ext,n=nfft,axis=0)*w[:,None],n=nfft,axis=0)[pad:pad+n]
 

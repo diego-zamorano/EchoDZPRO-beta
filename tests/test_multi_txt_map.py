@@ -20,6 +20,8 @@ def test_four_txt_tracks(qtbot,tmp_path,monkeypatch,known):
         paths.append(path)
     project=import_many(paths,mixed=True).project
     settings=QSettings(str(tmp_path/"map.ini"),QSettings.Format.IniFormat)
+    for e in project.entries[known:]:
+        settings.setValue("txt/"+e.profile.source.sha256,False)
     for e in project.entries[:known]:
         settings.setValue("txt/"+e.profile.source.sha256,True)
     monkeypatch.setattr(TileLayer,"schedule",lambda *args:None)

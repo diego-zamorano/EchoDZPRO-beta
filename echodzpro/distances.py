@@ -3,7 +3,7 @@ import numpy as np
 from echodzpro.domain import AxisKind
 METRES={"m":1.,"km":1000.,"ft":.3048}
 
-def cumulative_distance(profile):
+def cumulative_distance(profile,source_crs=None):
     """Return distances only when the complete ordered track is known.
     No interpolation across missing GPS. Native projected distances are planar.
     """
@@ -19,9 +19,9 @@ def cumulative_distance(profile):
     if c.x_unit==c.y_unit and c.x_unit in METRES:
         ds=np.hypot(np.diff(x),np.diff(y))*METRES[c.x_unit]
         note="Native planar XY distance"
-    elif c.x_unit==c.y_unit=="deg" and c.crs:
+    elif c.x_unit==c.y_unit=="deg" and (source_crs or c.crs):
         from pyproj import CRS
-        try:crs=CRS.from_user_input(c.crs)
+        try:crs=CRS.from_user_input(source_crs or c.crs)
         except (ValueError,RuntimeError):return None,"Invalid geographic CRS"
         if not crs.is_geographic or np.any(abs(x)>180) or np.any(abs(y)>90):return None,"Invalid geographic coordinates"
         try:_,_,ds=crs.get_geod().inv(x[:-1],y[:-1],x[1:],y[1:])

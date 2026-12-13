@@ -1,4 +1,8 @@
-# EchoDZPRO v0.54
+# EchoDZPRO v0.54.1
+
+Processing > Filter Info opens an interactive library. Info inside a parameter form starts a separate teaching example. Changes in the example never apply to the profile.
+
+Geographic coordinates without a datum default to WGS 84. Use Settings > Profile coordinate reference to select another CRS, UTM zone and hemisphere or unassigned XY. These preferences are local to the current computer. Settings > Ask about optional GPS files on open enables manual pairing. See docs/validacion_v0_54_1.md.
 
 Ground radar preview. Open a GPR TXT with File > Open File. Confirm the number of samples and sample interval in ns. Select the Cipreses preset only for matching acquisition settings. Embedded GPS is used without joining an external CSV. Use View > GPR display settings to configure time zero, velocity and antenna separation for this session. Open Processing on a GPR profile for radar-specific processing in ns and MHz. See docs/validacion_v0_52.md for filter limits.
 

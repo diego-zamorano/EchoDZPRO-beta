@@ -306,6 +306,9 @@ class MainWindow(QMainWindow):
         self._action("cut","Cut seismic interval...",self.cut_interval,cut_merge)
         self._action("merge","Merge seismic profiles...",self.merge_profiles,cut_merge)
         self._action("settings","RSD coordinate reference system...",self.rsd_datum_settings,settings)
+        self._action("advanced_import","Ask about optional GPS files on open",lambda enabled:None,settings,checkable=True)
+        from .coordinate_settings import configure
+        self._action("coordinate_reference","Profile coordinate reference...",lambda:configure(self),settings)
         palette_button=QToolButton(self)
         palette_button.setObjectName("paletteButton")
         palette_button.setIcon(tool_icon("color"))
@@ -910,6 +913,12 @@ class MainWindow(QMainWindow):
                         if archive_path(source).is_file():
                             options[str(source)]={}
                             continue
+                    elif not self.actions["advanced_import"].isChecked():
+                        from .coordinate_settings import raw_settings
+                        opt = raw_settings(self,source,sibling(source,".csv"))
+                        if opt is None:return
+                        options[str(source)] = opt
+                        continue
                     else:
                         rate,ok=QInputDialog.getDouble(self,"Seismic sampling",f"{source.name}: confirm sampling frequency (Hz)",8000.,.001,1e9,6)
                         if not ok:return
@@ -918,6 +927,9 @@ class MainWindow(QMainWindow):
                             ns,ok=QInputDialog.getInt(self,"Headerless BIN",f"{source.name}: confirm samples per trace (Float32 little-endian, trace-major)",7920,2,10000000)
                             if not ok:return
                             opt["samples_per_trace"]=ns
+                    if not self.actions["advanced_import"].isChecked():
+                        options[str(source)] = dict(csv_path="")
+                        continue
                     csv_path=sibling(source,".csv")
                     if csv_path is None:
                         answer=QMessageBox.question(self,"GPS metadata",f"{source.name}: attach a trace-matched GPS CSV? If not, embedded coordinates are retained when available.",QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No|QMessageBox.StandardButton.Cancel)
@@ -1201,7 +1213,9 @@ class MainWindow(QMainWindow):
         project=self.session.project
         self.actions["settings"].setEnabled(project is not None and project.has_rsd)
         from echodzpro.rsd_crs import effective_rsd_crs
-        self.plot.measurement.source_crs=effective_rsd_crs(p,project) if p is not None else None
+        self.actions["coordinate_reference"].setEnabled(bool(p and p.coordinates is not None
+            and not p.coordinates.crs and not p.source.stream.startswith("rsd:")))
+        self.plot.measurement.source_crs=self.track_plot.source_reference(p) if p is not None else None
         context=self._picking_context()
         for key in ("pick_manual","pick_gap","pick_smart","pick_settings"):
             self.actions[key].setEnabled(context is not None)
@@ -1313,6 +1327,14 @@ class MainWindow(QMainWindow):
         self.processing_panel.widget.setToolTip("Processing applies to "+self.session.compact_label(active) if active else "")
         if self.multiples.catalog is not (active.catalog if active else None):
             self.multiples.clear()
+        if p is not None and str(p.modality) in ("Seismics","GPR"):
+            from echodzpro.distances import cumulative_distance
+            source_crs = self.track_plot.source_reference(p)
+            if getattr(self.plot,"_distance_source",None) != (p,source_crs):
+                self.plot._distance_source = (p,source_crs)
+                self.plot._distance,self.plot._distance_note = cumulative_distance(p,source_crs)
+                self.plot._axis_signature = None
+                self.plot._update_axes()
         self.plot.set_catalog(active.catalog if active else None)
         self.plot.picking_tool.refresh(active.catalog if active else None)
         self.plot.annotation_tool.refresh()
@@ -1404,13 +1426,16 @@ class MainWindow(QMainWindow):
         self.track_plot.setVisible(True)
         self.track_plot.update_attribution()
         self.actions["large_map"].setEnabled(bool(self.track_plot._tracks))
-        self.actions["save_project"].setEnabled(bool(self.session.entries) and not self.session.demo and all(e.profile.source.stream.startswith(("rsd:","bubbles:","reflex:","segy:")) for e in self.session.entries))
+        self.actions["save_project"].setEnabled(bool(self.session.entries) and not self.session.demo and all(e.profile.source.stream.startswith(("rsd:","bubbles:","reflex:","segy:","gpr:")) for e in self.session.entries))
         from echodzpro.rsd_crs import effective_rsd_crs, is_rsd
         if t is not None:
             reference=t.reference
             if p is not None and is_rsd(p):
                 crs=effective_rsd_crs(p,self.session.project)
                 reference=f"Native coordinates | {crs or 'CRS unknown'}"
+            elif p is not None and p.coordinates is not None and not p.coordinates.crs:
+                crs = self.track_plot.source_reference(p)
+                reference = f"{crs or 'Local XY'} | Settings > Profile coordinate reference"
             self.map_notice.setText(reference+(" | Online base map (when available)" if self.track_plot.projected else " | Track only"))
         else:
             self.map_notice.setText("No valid native coordinates.")
