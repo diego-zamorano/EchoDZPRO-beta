@@ -1,8 +1,10 @@
-# EchoDZPRO v0.56
+# EchoDZPRO v0.57
+
+Attach a verified trace-matched airborne navigation CSV via advanced import or the View menu. The airborne reference calculator uses explicitly supplied values and does not change the image. See docs/validacion_v0_57.md.
 
 ReflexW airborne radar pairs open with their embedded navigation. When the UTM zone is unknown, compare 18S and 19S on an offline map. Per-trace shifts are retained and are not applied to the displayed time axis. See docs/validacion_v0_56.md.
 
-File > Open File accepts .ad1.bin and .ad2.bin airborne radar channels. The documented San Quintín flight pattern uses 8192 Float32 little-endian samples at 2.5 ns. For other flights, confirm the geometry. Settings > Advanced import allows overrides. External GPS association for these BIN files, airborne processing and picking are pending. See docs/validacion_v0_55.md.
+File > Open File accepts .ad1.bin and .ad2.bin airborne radar channels. The documented San Quintín flight pattern uses 8192 Float32 little-endian samples at 2.5 ns. For other flights, confirm the geometry. Settings > Advanced import allows overrides. Airborne processing and picking are pending. See docs/validacion_v0_55.md.
 
 Processing > Filter Info opens an interactive library. Info inside a parameter form starts a separate teaching example. Changes in the example never apply to the profile.
 

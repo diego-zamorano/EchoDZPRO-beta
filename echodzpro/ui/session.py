@@ -99,6 +99,9 @@ class Session:
             raise ValueError("Duplicate recording content.")
         self.project.append_entries(check.entries)
         for e in check.entries:
+            reference=project.air_reference(e.id)
+            if reference is not None:
+                self.project.set_air_reference(e.id,reference)
             for paired in (False,True):
                 marks=project.marks(e.id,paired)
                 if marks:self.project.set_marks(e.id,paired,marks)

@@ -362,6 +362,8 @@ class MainWindow(QMainWindow):
                                              self.multiples.toggle,view,checkable=True)
         self._action("clear_annotations","Clear all annotations in this view...",self.clear_annotations,edit)
         self._action("gpr_display","GPR display settings...",self.configure_gpr_display,view)
+        self._action("air_reference","Airborne reference and calculator...",self.configure_air_reference,view)
+        self._action("air_navigation","Attach airborne navigation CSV...",self.attach_air_navigation,view)
         self._action("seismic_display","Seismic display settings...",self.configure_seismic_display,view)
         self._action("auto_contrast","Auto contrast (visible interval)",self.plot.auto_contrast,view)
         self._action("display_reset","Reset brightness / contrast",lambda:self.plot.set_display_adjustment(),view)
@@ -617,6 +619,56 @@ class MainWindow(QMainWindow):
         settings = display_settings(self,self.plot.radar_display)
         if settings is not None:
             self.plot.set_radar_display(settings)
+
+    def configure_air_reference(self):
+        active=self.session.active
+        if active is None or str(active.profile.modality)!="Airborne radar":
+            return
+        from .qt_air_reference import configure
+        project=self.session.project
+        accepted,reference=configure(self,project.air_reference(active.id))
+        if accepted and reference != project.air_reference(active.id):
+            project.set_air_reference(active.id,reference)
+            self._dirty=True
+
+    def attach_air_navigation(self):
+        active = self.session.active
+        project = self.session.project
+        if (active is None or self.session.demo or str(active.profile.modality) != "Airborne radar"
+                or active.profile.coordinates is not None):
+            return
+        profile = active.profile
+        answer = QMessageBox.question(self, "Airborne navigation",
+            f"{active.path.name}\nAttach a verified CSV corresponding to this recording, "
+            "with one row per trace (E, N, elevation, one-based trace number)?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Trace-matched navigation CSV",
+                                               str(active.path.parent), "CSV (*.csv *.CSV)")
+        if not path:
+            return
+        from .qt_air_navigation import NavigationDialog
+        dialog = NavigationDialog(profile, path, self)
+        try:
+            pending, token = dialog.execute()
+            current = self.session.active
+            if (self.session.project is not project or current is None or current.id != active.id
+                    or current.profile is not profile):
+                self.statusBar().showMessage("Session changed; navigation was not attached.")
+                return
+            project.commit_airborne_navigation(active.id, pending, token=token)
+            self._dirty = True
+            self.refresh()
+            from .coordinate_settings import select_reference
+            select_reference(self, self.session.active, project, True)
+            self.refresh()
+        except Cancelled:
+            self.statusBar().showMessage("Navigation attachment cancelled; no changes.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Airborne navigation failed", str(exc))
+        finally:
+            dialog.deleteLater()
 
     def configure_seismic_display(self):
         from dataclasses import replace
@@ -895,14 +947,26 @@ class MainWindow(QMainWindow):
                     ext=source.suffix.lower()
                     from echodzpro.readers.airborne import channel,campaign
                     if channel(source):
+                        settings = dict(samples=8192,dt_ns=2.5)
                         if not campaign(source) or self.actions["advanced_import"].isChecked():
                             from .qt_filter_form import parameters
                             values=parameters(self,"Airborne radar "+channel(source).upper(),[
                                 ("Samples per trace",8192,2,1000000,int),
                                 ("Sample interval (ns)",2.5,.000001,1e9)],
-                                source.name+" — Float32 little-endian. Confirm geometry. CSV is not attached.")
+                                source.name+" — Float32 little-endian. Confirm geometry.")
                             if values is None:return
-                            options[str(source)]=dict(samples=values[0],dt_ns=values[1])
+                            settings=dict(samples=values[0],dt_ns=values[1])
+                        if self.actions["advanced_import"].isChecked():
+                            answer=QMessageBox.question(self,"Airborne navigation",
+                                f"{source.name}\nAttach a verified trace-matched CSV with E, N, elevation and one-based trace number?",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
+                            if answer==QMessageBox.StandardButton.Cancel:return
+                            if answer==QMessageBox.StandardButton.Yes:
+                                csv_path,_=QFileDialog.getOpenFileName(self,"Trace-matched navigation CSV",
+                                    str(source.parent),"CSV (*.csv *.CSV)")
+                                if not csv_path:return
+                                settings["navigation_path"]=csv_path
+                        options[str(source)]=settings
                         continue
                     if ext == ".txt":
                         from echodzpro.readers.formats import gpr_txt
@@ -1212,6 +1276,8 @@ class MainWindow(QMainWindow):
         axis=(g.x if side else g.y) if g else None
         metric=bool(axis and axis.label.startswith(("Acoustic range (","Slant range (","Depth (")) and str(p.modality)!="Seismics")
         self.actions["gpr_display"].setEnabled(p is not None and str(p.modality)=="GPR")
+        self.actions["air_reference"].setEnabled(p is not None and str(p.modality)=="Airborne radar")
+        self.actions["air_navigation"].setEnabled(p is not None and str(p.modality)=="Airborne radar" and p.coordinates is None and not self.session.demo)
         self.actions["seismic_display"].setEnabled(p is not None and str(p.modality)=="Seismics")
         self.actions["auto_contrast"].setEnabled(p is not None)
         self.actions["cut"].setEnabled(p is not None and str(p.modality)=="Seismics" and p.shape[1]>1 and not self.session.demo)

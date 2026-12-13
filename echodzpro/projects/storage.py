@@ -86,6 +86,8 @@ def fingerprint(p):
     if p.trace_headers is not None:
         put(["reflex-radar-headers-v1",p.companion_sha256])
         h.update(p.trace_headers)
+    if p.navigation_sha256 is not None:
+        put(["airborne-navigation-v1",p.navigation_sha256])
     return h.hexdigest()
 
 
@@ -197,9 +199,15 @@ def save_project(project, path, *, token=None, progress=None):
                          fingerprint=fingerprint(e.profile), catalog=dump_catalog(e.catalog), processing=e.processing.dump()))
         if e.id in project._cuts:
             rows[-1]["cut"]=project._cuts[e.id]
+        if e.id in project._air_references:
+            rows[-1]["air_reference"]=project._air_references[e.id].dump()
         if e.profile.source.stream in ("air:ad1","air:ad2"):
             rows[-1]["dat_metadata"] = dict(samples=e.profile.shape[0],
                 dt_ns=float(e.profile.sample_axes[0].values[1]))
+            if e.profile.navigation_sha256 is not None:
+                c=e.profile.coordinates
+                rows[-1]["dat_metadata"]["navigation_metadata"]=dict(
+                    x=c.x.tolist(),y=c.y.tolist(),z=c.z.tolist(),sha256=e.profile.navigation_sha256)
         elif e.profile.source.stream=="gpr:txt":
             rows[-1]["dat_metadata"] = dict(samples=e.profile.shape[0],
                 dt_ns=float(e.profile.sample_axes[0].values[1]),gps_crs=e.profile.coordinates.crs)
@@ -218,6 +226,7 @@ def save_project(project, path, *, token=None, progress=None):
         manifest["annotations"]=[{"id":id,"paired":paired,"marks":[m.dump() for m in marks]} for (id,paired),marks in project._annotations.items()]
     if any("dat_metadata" in row for row in rows) or "annotations" in manifest:manifest["schema"]=4
     if project._cuts:manifest["schema"]=5
+    if project._air_references:manifest["schema"]=6
     if progress:
         progress("Writing project...", len(entries), len(entries) + 1)
         token.check()
@@ -253,8 +262,8 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
     try:
         obj = json.loads(payload, object_pairs_hook=unique,
                          parse_constant=lambda x: (_ for _ in ()).throw(ProjectError("Nonfinite JSON value.")))
-        fields(obj,"format","schema","active","profiles", *(("annotations",) if isinstance(obj,dict) and obj.get("schema") in (4,5) and "annotations" in obj else ()), *(("rsd_crs","rsd_crs_origin") if isinstance(obj,dict) and (obj.get("schema")==3 or (obj.get("schema") in (4,5) and "rsd_crs" in obj)) else ()))
-        if obj["format"] != "EchoDZPRO" or type(obj["schema"]) is not int or obj["schema"] not in (1, SCHEMA, 3, 4, 5):
+        fields(obj,"format","schema","active","profiles", *(("annotations",) if isinstance(obj,dict) and obj.get("schema") in (4,5,6) and "annotations" in obj else ()), *(("rsd_crs","rsd_crs_origin") if isinstance(obj,dict) and (obj.get("schema")==3 or (obj.get("schema") in (4,5,6) and "rsd_crs" in obj)) else ()))
+        if obj["format"] != "EchoDZPRO" or type(obj["schema"]) is not int or obj["schema"] not in (1, SCHEMA, 3, 4, 5, 6):
             raise ProjectError("Unsupported project schema.")
         if not isinstance(obj["profiles"], list) or not obj["profiles"]:
             raise ProjectError("Empty project.")
@@ -264,7 +273,7 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
             if not isinstance(row, dict):
                 raise ProjectError("Invalid profile record.")
             names=("id","path","relative","sha256","stream","modality","fingerprint","catalog")
-            fields(row, *names, *(("processing",) if obj["schema"]>=2 else ()), *(("dat_metadata",) if obj["schema"] in (4,5) and row.get("stream") in ("bubbles:dat","gpr:txt","air:ad1","air:ad2",*STREAMS) else ()), *(("cut",) if obj["schema"]==5 and "cut" in row else ()))
+            fields(row, *names, *(("processing",) if obj["schema"]>=2 else ()), *(("dat_metadata",) if obj["schema"] in (4,5,6) and row.get("stream") in ("bubbles:dat","gpr:txt","air:ad1","air:ad2",*STREAMS) else ()), *(("cut",) if obj["schema"] in (5,6) and "cut" in row else ()), *(("air_reference",) if obj["schema"]==6 and "air_reference" in row else ()))
             id = text(row["id"], "Profile ID")
             if id in ids:
                 raise ProjectError("Duplicate profile ID.")
@@ -312,6 +321,9 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
         settings = dict(rsd_crs=obj["rsd_crs"],rsd_crs_origin=obj["rsd_crs_origin"]) if "rsd_crs" in obj else {}
         project=Project(entries, obj["active"], max_commands=max_commands, max_bytes=max_bytes, **settings)
         for row in obj["profiles"]:
+            if "air_reference" in row:
+                from echodzpro.airborne_geometry import AirReference
+                project.set_air_reference(row["id"],AirReference.load(row["air_reference"]))
             if "cut" in row:
                 project._cuts[row["id"]]=row["cut"]
                 project._cut_metadata[row["id"]]=row.get("dat_metadata")

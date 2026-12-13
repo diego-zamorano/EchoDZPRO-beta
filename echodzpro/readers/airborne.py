@@ -7,13 +7,14 @@ import shutil
 import tempfile
 import numpy as np
 
-from echodzpro.domain import Axis, Modality, Profile, SourceIdentity
+from echodzpro.domain import Axis, Modality, Profile, SourceIdentity, NativeCoordinates
 from echodzpro.domain.arrays import decode_grid, grid_snapshots
+from echodzpro.domain.profile import AIRBORNE_BIN_STREAMS
 from echodzpro.projects import Entry, Project
 from .io import ByteSource, CancellationToken, BudgetExceeded, InvalidRecording, SourceChanged
 from .traditional import TraditionalImport
 
-STREAMS = ("air:ad1","air:ad2")
+STREAMS = AIRBORNE_BIN_STREAMS
 
 
 def channel(path):
@@ -28,6 +29,7 @@ def campaign(path):
 
 
 def read_airborne(path, *, samples, dt_ns, token=None, progress=None,
+                  navigation_path=None, navigation_metadata=None,
                   max_profile_bytes=1024**3, cache_directory=None):
     token=token or CancellationToken()
     token.check()
@@ -41,6 +43,8 @@ def read_airborne(path, *, samples, dt_ns, token=None, progress=None,
     nt,extra=divmod(src.size,4*samples)
     if extra or not nt:
         raise InvalidRecording("Airborne BIN size does not match whole Float32 traces. Check sample count.")
+    if navigation_path is not None and navigation_metadata is not None:
+        raise InvalidRecording("Choose either a navigation file or saved navigation.")
     required=64*samples+1024*nt+min(src.size,src.limits.block_bytes)*2
     if cache_directory is None:
         required+=12*samples*nt
@@ -48,6 +52,26 @@ def read_airborne(path, *, samples, dt_ns, token=None, progress=None,
         raise BudgetExceeded("Insufficient disk space for the airborne grid and validity mask.")
     if type(max_profile_bytes) is not int or required>max_profile_bytes:
         raise BudgetExceeded("Airborne radar exceeds the remaining memory budget. Use the disk cache.")
+    coordinates = None
+    navigation_sha = None
+    if navigation_path is not None:
+        from .airborne_navigation import read_navigation
+        coordinates,navigation_sha=read_navigation(navigation_path,nt,token=token)
+    elif navigation_metadata is not None:
+        if not isinstance(navigation_metadata,dict) or set(navigation_metadata)!={"x","y","z","sha256"}:
+            raise InvalidRecording("Invalid saved airborne navigation.")
+        navigation_sha = navigation_metadata["sha256"]
+        if not isinstance(navigation_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", navigation_sha):
+            raise InvalidRecording("Invalid saved airborne navigation SHA-256.")
+        try:
+            coordinates=NativeCoordinates(navigation_metadata["x"],navigation_metadata["y"],
+                x_unit="m",y_unit="m",z=navigation_metadata["z"],z_unit="m")
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise InvalidRecording("Invalid saved airborne navigation.") from exc
+        if coordinates.x.shape != (nt,) or not all(
+            np.isfinite(axis).all() for axis in (coordinates.x, coordinates.y, coordinates.z)
+        ):
+            raise InvalidRecording("Invalid saved airborne navigation: expected finite XYZ per trace.")
     raw=decode_grid((samples,nt),"<f4",cache_directory)
     digest=hashlib.sha256()
     step=max(1,src.limits.block_bytes//(4*samples))
@@ -69,6 +93,7 @@ def read_airborne(path, *, samples, dt_ns, token=None, progress=None,
     raw,valid=grid_snapshots(raw,None,cache_directory,max_profile_bytes,token.check)
     profile=Profile(source=SourceIdentity(digest.hexdigest(),"air:"+ch),modality=Modality.AIRBORNE,
         amplitudes=raw,valid_mask=valid,record_ids=np.arange(1,nt+1),amplitude_unit="native Float32",
+        coordinates=coordinates,navigation_sha256=navigation_sha,
         sample_axes=[Axis("two_way_time",np.arange(samples)*float(dt_ns),"ns","instrument start")])
     token.check()
     return profile
@@ -79,10 +104,10 @@ def import_airborne(path,*,options=None,**kwargs):
         options=dict(samples=8192,dt_ns=2.5)
     if isinstance(options,dict) and set(options)=={"dat_metadata"}:
         options=options["dat_metadata"]
-    if not isinstance(options,dict) or set(options)!={"samples","dt_ns"}:
+    if not isinstance(options,dict) or not {"samples","dt_ns"} <= set(options) or set(options)-{"samples","dt_ns","navigation_path","navigation_metadata"}:
         raise InvalidRecording("Airborne BIN requires samples and dt_ns. GPS pairing is separate.")
     if kwargs.get("cache_directory") is None and Path(path).stat().st_size >= 32*1024**2:
         kwargs["cache_directory"]=tempfile.gettempdir()
     p=read_airborne(path,**options,**kwargs)
     entry=Entry.create(f"air-{p.source.sha256}:{p.source.stream}",path,p)
-    return TraditionalImport(Project([entry]),(),("Airborne BIN has no embedded GPS. External CSV not attached.",))
+    return TraditionalImport(Project([entry]),(),() if p.coordinates is not None else ("Airborne BIN has no embedded GPS. External CSV not attached.",))

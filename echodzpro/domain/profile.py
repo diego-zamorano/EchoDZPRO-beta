@@ -1,6 +1,7 @@
 """Universal 2D profile; a single original source/stream, samples × traces."""
 from dataclasses import dataclass
 from enum import StrEnum
+import re
 from types import MappingProxyType
 import numpy as np
 from .arrays import FrozenArray
@@ -19,6 +20,7 @@ class Modality(StrEnum):
 
 _SAMPLE_KINDS = frozenset(AxisKind) - {AxisKind.ACQUISITION_TIME}
 _TRACE_KINDS = {AxisKind.ACQUISITION_TIME, AxisKind.DISTANCE, AxisKind.DEPTH}
+AIRBORNE_BIN_STREAMS = ("air:ad1", "air:ad2")
 
 
 def checked_axes(axes, count, kinds, *, sample=False):
@@ -80,6 +82,7 @@ class Profile:
     ping_depth: "PingDepth | None"
     trace_headers: "bytes | None"
     companion_sha256: "str | None"
+    navigation_sha256: "str | None"
     source: SourceIdentity
     modality: Modality
     amplitude_unit: str
@@ -93,7 +96,7 @@ class Profile:
 
     def __init__(self, *, source, modality, amplitudes, record_ids, amplitude_unit,
                  sample_axes=(), trace_axes=(), coordinates=None, valid_mask=None, ping_depth=None,
-                 trace_headers=None, companion_sha256=None):
+                 trace_headers=None, companion_sha256=None, navigation_sha256=None):
         if not isinstance(source, SourceIdentity):
             raise TypeError("Profile requires SourceIdentity.")
         modality = Modality(modality)
@@ -103,13 +106,24 @@ class Profile:
             raise ValueError("Expected a two-dimensional numeric sample grid.")
         ns, nt = raw.shape
         if trace_headers is not None:
-            import re
             if (modality != Modality.AIRBORNE or not isinstance(trace_headers, bytes)
                     or len(trace_headers) != 154*nt or not isinstance(companion_sha256,str)
                     or not re.fullmatch(r"[0-9a-f]{64}",companion_sha256)):
                 raise ValueError("Invalid ReflexW radar trace headers or companion identity.")
         elif companion_sha256 is not None:
             raise ValueError("Companion identity requires trace headers.")
+        if navigation_sha256 is not None:
+            if (modality is not Modality.AIRBORNE or source.stream not in AIRBORNE_BIN_STREAMS
+                    or trace_headers is not None
+                    or not isinstance(navigation_sha256, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", navigation_sha256)):
+                raise ValueError("Invalid airborne navigation identity.")
+            if (not isinstance(coordinates, NativeCoordinates) or coordinates.z is None
+                    or (coordinates.x_unit, coordinates.y_unit, coordinates.z_unit) != ("m", "m", "m")
+                    or coordinates.crs is not None or coordinates.vertical_reference is not None
+                    or not all(np.isfinite(axis).all()
+                               for axis in (coordinates.x, coordinates.y, coordinates.z))):
+                raise ValueError("Airborne navigation requires finite XYZ in metres with unassigned references.")
         if ns == 0 or nt == 0:
             raise ValueError("Profile requires at least one sample and one trace.")
         if np.ma.isMaskedArray(record_ids):
@@ -153,8 +167,26 @@ class Profile:
             for j,n in enumerate(ping_depth.counts):
                 if valid[int(n):,j].any(): raise ValueError("Padding must be invalid.")
         mask = valid_mask if isinstance(valid_mask, FrozenArray) else FrozenArray(valid, ndim=2, kinds="b")
-        for name, value in (("trace_headers",trace_headers), ("companion_sha256",companion_sha256), ("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", mask), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
+        for name, value in (("trace_headers",trace_headers), ("companion_sha256",companion_sha256), ("navigation_sha256",navigation_sha256), ("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", mask), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
             object.__setattr__(self, name, value)
+
+    def with_airborne_navigation(self, coordinates, sha256):
+        """Reuse the original sample snapshots with explicit native navigation."""
+        if (self.modality is not Modality.AIRBORNE or self.source.stream not in AIRBORNE_BIN_STREAMS
+                or self.coordinates is not None):
+            raise ValueError("Navigation attachment requires an airborne BIN profile without coordinates.")
+        if not np.array_equal(self.record_ids, np.arange(1, self.shape[1] + 1)):
+            raise ValueError("Navigation attachment requires the original trace order.")
+        if sha256 is None or coordinates is None:
+            raise ValueError("Navigation requires coordinates and a source digest.")
+        return Profile(
+            source=self.source, modality=self.modality, amplitudes=self._amplitudes,
+            record_ids=self.record_ids, amplitude_unit=self.amplitude_unit,
+            sample_axes=self.sample_axes, trace_axes=self.trace_axes,
+            coordinates=coordinates, valid_mask=self._valid, ping_depth=self.ping_depth,
+            trace_headers=self.trace_headers, companion_sha256=self.companion_sha256,
+            navigation_sha256=sha256,
+        )
 
     @property
     def amplitudes(self):
@@ -197,4 +229,4 @@ class Profile:
                        coordinates=None if self.coordinates is None else self.coordinates.take(positions),
                        valid_mask=self.valid_mask[:, positions], ping_depth=None if self.ping_depth is None else self.ping_depth.take(positions),
                        trace_headers=None if self.trace_headers is None else b"".join(self.trace_headers[i*154:(i+1)*154] for i in positions),
-                       companion_sha256=self.companion_sha256)
+                       companion_sha256=self.companion_sha256,navigation_sha256=self.navigation_sha256)

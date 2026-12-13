@@ -1,5 +1,5 @@
 """Project state: independent original streams and their picking histories."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from echodzpro.domain import Profile, Modality
 from echodzpro.domain.identity import text
@@ -58,6 +58,7 @@ class Project:
                            for e in entries if e.catalog is not None}
         self._processing = {e.id: LayerHistory(e.processing) for e in entries}
         self._annotations={}
+        self._air_references={}
         self._cuts={}
         self._cut_metadata={}
         self._cut_reserved_bytes=0
@@ -107,6 +108,7 @@ class Project:
             self._entries.pop(id)
             self._cuts.pop(id,None)
             self._cut_metadata.pop(id,None)
+            self._air_references.pop(id,None)
             for k in tuple(self._annotations):
                 if k[0]==id:self._annotations.pop(k)
             self._histories.pop(id,None)
@@ -116,6 +118,48 @@ class Project:
 
     def marks(self,id,paired=False):
         return self._annotations.get((id,paired),())
+
+    def air_reference(self,id):
+        if id not in self._entries:
+            raise ValueError("Unknown profile.")
+        return self._air_references.get(id)
+
+    def attach_airborne_navigation(self, id, path, *, token=None):
+        """Attach an operator-confirmed trace-matched CSV to an open BIN profile."""
+        from echodzpro.readers.airborne_navigation import prepare_airborne_navigation
+
+        entry = self._entries.get(id)
+        if entry is None:
+            raise ValueError("Navigation attachment requires an airborne BIN profile.")
+        pending = prepare_airborne_navigation(entry.profile, path, token=token)
+        return self.commit_airborne_navigation(id, pending, token=token)
+
+    def commit_airborne_navigation(self, id, pending, *, token=None):
+        """Publish navigation prepared for the original profile on the project thread."""
+        from echodzpro.readers.airborne_navigation import PendingAirborneNavigation
+
+        if type(pending) is not PendingAirborneNavigation:
+            raise TypeError("Expected prepared airborne navigation.")
+        entry = self._entries.get(id)
+        if entry is None or entry.profile is not pending.original:
+            raise ValueError("Airborne profile changed during navigation attachment.")
+        updated = replace(entry, profile=pending.updated)
+        pending.token.check()
+        if token is not None and token is not pending.token:
+            token.check()
+        self._entries[id] = updated
+        return updated.profile
+
+    def set_air_reference(self,id,reference):
+        from echodzpro.airborne_geometry import AirReference
+        if id not in self._entries or self._entries[id].profile.modality is not Modality.AIRBORNE:
+            raise ValueError("Air reference requires an airborne profile.")
+        if reference is None:
+            self._air_references.pop(id,None)
+        elif isinstance(reference,AirReference):
+            self._air_references[id]=reference
+        else:
+            raise TypeError("Expected AirReference.")
 
     def set_marks(self,id,paired,marks):
         from echodzpro.annotations import validate_marks

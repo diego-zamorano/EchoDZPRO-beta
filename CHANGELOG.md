@@ -1,3 +1,7 @@
+# EchoDZPRO v0.57 Airborne navigation and reference
+
+Attach verified trace-matched airborne CSV navigation and retain explicit vertical reference parameters. The nadir calculator does not apply per-trace corrections to the image. See docs/validacion_v0_57.md.
+
 # EchoDZPRO v0.56 ReflexW airborne radar
 
 Open supported ReflexW radar pairs and compare missing UTM zones offline. Per-trace shifts remain unapplied and are indicated in the viewer. See docs/validacion_v0_56.md.

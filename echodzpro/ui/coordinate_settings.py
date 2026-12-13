@@ -3,7 +3,8 @@ from echodzpro.rsd_crs import crs_options, effective_rsd_crs, is_rsd
 
 
 def key(p):
-    return f"reference/{p.source.sha256}/{p.source.stream}"
+    suffix = f"/navigation/{p.navigation_sha256}" if p.navigation_sha256 is not None else ""
+    return f"reference/{p.source.sha256}/{p.source.stream}{suffix}"
 
 
 def reference(p,project,settings):
