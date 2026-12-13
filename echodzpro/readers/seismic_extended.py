@@ -135,7 +135,7 @@ def _projected_bin_csv(path, nt, crs, token):
                              z=xyz[:,2], z_unit="m", crs=projection.to_string())
 
 
-def _gps(path,nt,coords,axes,csv_path,crs,token,dat_metadata):
+def _gps(path,nt,coords,axes,csv_path,crs,token,dat_metadata,reverse_csv):
     if dat_metadata is not None:return _restore(dat_metadata)
     if csv_path is None and (coords is None or coords.crs is None):
         csv_path=sibling(path,".csv")
@@ -143,6 +143,10 @@ def _gps(path,nt,coords,axes,csv_path,crs,token,dat_metadata):
         return _projected_bin_csv(csv_path, nt, crs, token), axes
     if csv_path:
         rows=np.asarray(read_csv(csv_path,nt,token),dtype=float)
+        if reverse_csv:
+            if np.isfinite(rows[:,3]).any():
+                raise InvalidRecording("Cannot reverse time-stamped GPS rows. Supply a trace-matched CSV.")
+            rows = rows[::-1]
         z=rows[:,2];utc=rows[:,3]
         coords=NativeCoordinates(rows[:,0],rows[:,1],x_unit="deg",y_unit="deg",crs="EPSG:4326",
                                  z=z if np.isfinite(z).any() else None,z_unit="m" if np.isfinite(z).any() else None)
@@ -169,7 +173,7 @@ def _native(x,y,z,unit):
     if unit=="deg" and (np.any(abs(x[ok])>180) or np.any(abs(y[ok])>90)):raise InvalidRecording("Geographic coordinates out of bounds.")
     return NativeCoordinates(x,y,x_unit=unit,y_unit=unit,z=z if np.isfinite(z).any() else None,z_unit="m" if np.isfinite(z).any() else None)
 
-def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=None,crs=None,dat_metadata=None,token=None,progress=None,max_profile_bytes=1024**3,cache_directory=None):
+def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=None,reverse_csv=False,crs=None,dat_metadata=None,token=None,progress=None,max_profile_bytes=1024**3,cache_directory=None):
     token=token or CancellationToken();path=canonical(path);src=ByteSource(path);ext=path.suffix.lower()
     token.check()
     if ext==".bin":
@@ -184,6 +188,14 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
     else:
         info=reflex_info(path);ns,nt,dt,t0,dtype=[info[k] for k in ("ns","nt","dt","t0","dtype")]
         start=0;head=158;stream="reflex:raw" if ext==".dat" else "reflex:processed";ref=f"ReflexW {stream}; companion SHA256={info['header_sha']}";unit="m" if info["dist"]=="meter" else "unknown"
+    if type(reverse_csv) is not bool or (reverse_csv and (
+            not stream.startswith("reflex:") or dat_metadata is not None
+            or not csv_path or not str(csv_path).lower().endswith("_latlon.csv"))):
+        raise InvalidRecording("Reverse GPS requires a newly selected ReflexW LatLon CSV.")
+    if stream.startswith("reflex:"):
+        reversed_ref = "Reversed GPS rows; " + ref
+        if reverse_csv or (dat_metadata is not None and dat_metadata["reference"] == reversed_ref):
+            ref = reversed_ref
     if not math.isfinite(dt) or dt<=0:raise InvalidRecording("Invalid sample interval.")
     _budget(ns,nt,dtype,max_profile_bytes,cache_directory)
     extension=None
@@ -267,7 +279,7 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
                 if saved and not CRS.from_user_input(saved).equals(CRS.from_user_input(crs)):
                     raise InvalidRecording("Conflicting SEG-Y CRS.")
                 dat_metadata["coordinates"]["crs"]=crs
-    coords,axes=_gps(path,nt,coords,[],csv_path,crs,token,dat_metadata)
+    coords,axes=_gps(path,nt,coords,[],csv_path,crs,token,dat_metadata,reverse_csv)
     if dat_metadata is not None and (dat_metadata["ns"]!=ns or not math.isclose(dat_metadata["dt"],dt,rel_tol=1e-12) or dat_metadata["reference"]!=ref):raise InvalidRecording("Saved seismic geometry/header differs from source.")
     sha=digest.hexdigest()
     if src.sha256(token=token)!=sha:raise SourceChanged("Seismic source changed during import.")

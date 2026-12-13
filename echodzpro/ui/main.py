@@ -906,7 +906,20 @@ class MainWindow(QMainWindow):
                         if answer==QMessageBox.StandardButton.Yes:
                             csv_path,_=QFileDialog.getOpenFileName(self,"Trace-matched GPS CSV",str(source.parent),"CSV (*.csv *.CSV)")
                             if not csv_path:return
-                    if ext == ".dat" and csv_path and str(csv_path).lower().endswith("_latlon.csv"):
+                    latlon = csv_path and str(csv_path).lower().endswith("_latlon.csv")
+                    if reflex and latlon:
+                        choices = ["Open without this CSV",
+                                   "First CSV row matches first trace",
+                                   "First CSV row matches last trace (reverse GPS only)"]
+                        choice, ok = QInputDialog.getItem(
+                            self, "Check trace direction",
+                            f"{source.name}\n{Path(csv_path).name}\n"
+                            "Choose a GPS match only if verified. Trace order stays unchanged.",
+                            choices, 0, False)
+                        if not ok:return
+                        opt["csv_path"] = "" if choice == choices[0] else str(csv_path)
+                        opt["reverse_csv"] = choice == choices[2]
+                    elif ext == ".dat" and latlon:
                         answer = QMessageBox.question(
                             self, "Check trace direction",
                             f"{source.name}\nSome DAT exports reverse the BIN trace order. "
