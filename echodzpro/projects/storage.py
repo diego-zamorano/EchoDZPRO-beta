@@ -83,6 +83,9 @@ def fingerprint(p):
     if p.ping_depth is not None:
         put("ping-depth-v1")
         for a in (p.ping_depth.start,p.ping_depth.end,p.ping_depth.counts,p.ping_depth.bottom): arr(a)
+    if p.trace_headers is not None:
+        put(["reflex-radar-headers-v1",p.companion_sha256])
+        h.update(p.trace_headers)
     return h.hexdigest()
 
 
@@ -177,6 +180,10 @@ def save_project(project, path, *, token=None, progress=None):
             progress(f"Verifying profile {index + 1} of {len(entries)}...", index, len(entries) + 1)
         token.check()
         p = verify_source(e.path, e.profile.source.sha256, checked, token)
+        if e.profile.companion_sha256 is not None:
+            from echodzpro.readers.radar_reflex import radar_info
+            if radar_info(p)["header_sha256"] != e.profile.companion_sha256:
+                raise ProjectError("ReflexW radar companion header changed since import.")
         if path.resolve() == p or (path.exists() and path.samefile(p)):
             raise ProjectError("Project cannot overwrite an original recording.")
         try:

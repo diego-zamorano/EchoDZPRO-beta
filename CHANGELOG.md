@@ -1,3 +1,7 @@
+# EchoDZPRO v0.56 ReflexW airborne radar
+
+Open supported ReflexW radar pairs and compare missing UTM zones offline. Per-trace shifts remain unapplied and are indicated in the viewer. See docs/validacion_v0_56.md.
+
 # EchoDZPRO v0.55 Airborne AD1 and AD2
 
 Open airborne Float32 recordings with separate channel IDs, a native time axis in ns, inverted grayscale, integrity checks and project round trips. Keep external navigation detached.

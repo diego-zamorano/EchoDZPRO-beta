@@ -78,6 +78,8 @@ class PingDepth:
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class Profile:
     ping_depth: "PingDepth | None"
+    trace_headers: "bytes | None"
+    companion_sha256: "str | None"
     source: SourceIdentity
     modality: Modality
     amplitude_unit: str
@@ -90,7 +92,8 @@ class Profile:
     _positions: MappingProxyType
 
     def __init__(self, *, source, modality, amplitudes, record_ids, amplitude_unit,
-                 sample_axes=(), trace_axes=(), coordinates=None, valid_mask=None, ping_depth=None):
+                 sample_axes=(), trace_axes=(), coordinates=None, valid_mask=None, ping_depth=None,
+                 trace_headers=None, companion_sha256=None):
         if not isinstance(source, SourceIdentity):
             raise TypeError("Profile requires SourceIdentity.")
         modality = Modality(modality)
@@ -99,6 +102,14 @@ class Profile:
         if len(raw.shape) != 2 or raw.values.dtype.kind not in "iuf":
             raise ValueError("Expected a two-dimensional numeric sample grid.")
         ns, nt = raw.shape
+        if trace_headers is not None:
+            import re
+            if (modality != Modality.AIRBORNE or not isinstance(trace_headers, bytes)
+                    or len(trace_headers) != 154*nt or not isinstance(companion_sha256,str)
+                    or not re.fullmatch(r"[0-9a-f]{64}",companion_sha256)):
+                raise ValueError("Invalid ReflexW radar trace headers or companion identity.")
+        elif companion_sha256 is not None:
+            raise ValueError("Companion identity requires trace headers.")
         if ns == 0 or nt == 0:
             raise ValueError("Profile requires at least one sample and one trace.")
         if np.ma.isMaskedArray(record_ids):
@@ -142,7 +153,7 @@ class Profile:
             for j,n in enumerate(ping_depth.counts):
                 if valid[int(n):,j].any(): raise ValueError("Padding must be invalid.")
         mask = valid_mask if isinstance(valid_mask, FrozenArray) else FrozenArray(valid, ndim=2, kinds="b")
-        for name, value in (("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", mask), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
+        for name, value in (("trace_headers",trace_headers), ("companion_sha256",companion_sha256), ("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", mask), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
             object.__setattr__(self, name, value)
 
     @property
@@ -184,4 +195,6 @@ class Profile:
                        amplitude_unit=self.amplitude_unit, sample_axes=self.sample_axes,
                        trace_axes=tuple(a.take(positions) for a in self.trace_axes),
                        coordinates=None if self.coordinates is None else self.coordinates.take(positions),
-                       valid_mask=self.valid_mask[:, positions], ping_depth=None if self.ping_depth is None else self.ping_depth.take(positions))
+                       valid_mask=self.valid_mask[:, positions], ping_depth=None if self.ping_depth is None else self.ping_depth.take(positions),
+                       trace_headers=None if self.trace_headers is None else b"".join(self.trace_headers[i*154:(i+1)*154] for i in positions),
+                       companion_sha256=self.companion_sha256)

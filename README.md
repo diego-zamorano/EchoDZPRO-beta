@@ -1,6 +1,8 @@
-# EchoDZPRO v0.55
+# EchoDZPRO v0.56
 
-File > Open File accepts .ad1.bin and .ad2.bin airborne radar channels. The documented San Quintín flight pattern uses 8192 Float32 little-endian samples at 2.5 ns. For other flights, confirm the geometry. Settings > Advanced import allows overrides. Airborne GPS, processing and picking are pending. See docs/validacion_v0_55.md.
+ReflexW airborne radar pairs open with their embedded navigation. When the UTM zone is unknown, compare 18S and 19S on an offline map. Per-trace shifts are retained and are not applied to the displayed time axis. See docs/validacion_v0_56.md.
+
+File > Open File accepts .ad1.bin and .ad2.bin airborne radar channels. The documented San Quintín flight pattern uses 8192 Float32 little-endian samples at 2.5 ns. For other flights, confirm the geometry. Settings > Advanced import allows overrides. External GPS association for these BIN files, airborne processing and picking are pending. See docs/validacion_v0_55.md.
 
 Processing > Filter Info opens an interactive library. Info inside a parameter form starts a separate teaching example. Changes in the example never apply to the profile.
 

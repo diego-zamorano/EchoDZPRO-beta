@@ -24,22 +24,66 @@ def reference(p,project,settings):
     return None
 
 
+def resolve_import(window, project, operation):
+    from .utm_compare import candidates, choose
+    settings = window.track_plot.map_settings
+    known = {key(e.profile) for e in window.session.project.entries} if operation=="append" and window.session.project else set()
+    pending = {}
+    for entry in project.entries:
+        p = entry.profile
+        if key(p) in known or settings.contains(key(p)) or is_rsd(p) or reference(p,project,settings):
+            continue
+        if candidates(p) is not None:
+            pending[key(p)] = entry
+    shared = None
+    for i, entry in enumerate(pending.values()):
+        p = entry.profile
+        code = shared
+        if code is None:
+            code, batch = choose(window,entry.path.name,candidates(p),remaining=len(pending)-i-1)
+            if batch and code != "custom":
+                shared = code
+        if code == "custom":
+            select_reference(window,entry,project,False)
+        elif code is not None:
+            settings.setValue(key(p),code)
+    if pending:
+        settings.sync()
+
+
 def configure(window):
-    from PySide6.QtWidgets import QInputDialog, QMessageBox
-    from echodzpro.exports import _source
-    from .basemap import projected_track
-    from echodzpro.georeference import native_track
     active = window.session.active
     if not active:
         return
     p = active.profile
     if is_rsd(p):
         return window.rsd_datum_settings()
+    if select_reference(window,active,window.session.project,True):
+        window.plot.measurement.clear()
+        window.refresh()
+
+
+def select_reference(window,active,project,compare):
+    from .utm_compare import candidates, choose
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+    from echodzpro.exports import _source
+    from .basemap import projected_track
+    from echodzpro.georeference import native_track
+    p = active.profile
     c = p.coordinates
     if c is None or c.crs:
         return
     settings = window.track_plot.map_settings
-    current = reference(p,window.session.project,settings)
+    current = reference(p,project,settings)
+    tracks = candidates(p) if compare else None
+    if tracks is not None:
+        choice,_ = choose(window,active.path.name,tracks,current)
+        if choice is None:
+            return
+        if choice != "custom":
+            settings.setValue(key(p),choice)
+            settings.sync()
+            return True
     if c.x_unit == c.y_unit == "deg":
         options = list(crs_options(current))
     else:
@@ -66,14 +110,13 @@ def configure(window):
             code = _source(p,code)[0].to_string()
             track = native_track(p)
             if track is not None:
-                projected_track(track,p,window.session.project,crs=code)
+                projected_track(track,p,project,crs=code)
     except (ValueError,RuntimeError) as exc:
         QMessageBox.warning(window,"Invalid coordinate reference",str(exc))
         return
     settings.setValue(key(p),code or "")
     settings.sync()
-    window.plot.measurement.clear()
-    window.refresh()
+    return True
 
 
 def raw_settings(window,path,companion):
@@ -102,7 +145,7 @@ def raw_settings(window,path,companion):
     if companion:
         note += f" GPS file: {companion.name}."
     if companion and companion.name.lower().endswith("_utm.csv"):
-        note += " Select the UTM zone in Settings."
+        note += " The zone can be changed in Settings."
     values = parameters(window,path.name,fields,note)
     if values is None:
         return None

@@ -917,6 +917,11 @@ class MainWindow(QMainWindow):
                     if ext not in (".dat",".bin",".sgy",".segy") and not re.fullmatch(r"\.\d{2}t",ext):continue
                     opt={}
                     reflex=ext==".dat" and reflex_header(source) is not None or bool(re.fullmatch(r"\.\d{2}t",ext))
+                    if reflex:
+                        from echodzpro.readers.radar_reflex import is_radar, radar_info
+                        if is_radar(source):
+                            radar_info(source)
+                            continue
                     if reflex:reflex_info(source)
                     elif ext in (".sgy",".segy"):
                         segy_info(source)
@@ -1015,6 +1020,8 @@ class MainWindow(QMainWindow):
                     relocations[exc.digest] = replacement
                     dlg.deleteLater()
                     dlg = None
+            from .coordinate_settings import resolve_import
+            resolve_import(self,result.project,operation)
             info=[]
             for sid,hz in result.frequencies:
                 if len(hz)==1: info.append(ChannelInfo(sid,hz[0]/1000))

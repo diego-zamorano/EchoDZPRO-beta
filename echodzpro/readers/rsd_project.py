@@ -91,6 +91,10 @@ def import_recording(path, *, token=None, dat_options=None, **kwargs):
     from .airborne import channel, import_airborne
     if channel(path):
         return import_airborne(path,options=dat_options,token=token,**kwargs)
+    if re.fullmatch(r"\.\d{2}t",ext) or (ext==".dat" and reflex_header(path) is not None):
+        from .radar_reflex import is_radar, import_radar
+        if is_radar(path):
+            return import_radar(path,token=token,**kwargs)
     if ext in (".bin",".sgy",".segy") or re.fullmatch(r"\.\d{2}t",ext) or (ext==".dat" and reflex_header(path) is not None):
         return import_extended(path,token=token,**(dat_options or {}),**kwargs)
     candidate=default_registry().detect(ByteSource(path),token=token)

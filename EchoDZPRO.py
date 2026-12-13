@@ -21,9 +21,31 @@ def main(argv=None):
                         help="Check a ground radar TXT using explicit geometry.")
     parser.add_argument("--decode-air",nargs=3,metavar=("BIN","SAMPLES","DT_NS"),
                         help="Validate airborne Float32 channels without importing GPS.")
+    parser.add_argument("--decode-air-reflex",metavar="FILE",
+                        help="Validate an airborne ReflexW radar pair.")
     args = parser.parse_args(argv)
     if sys.version_info[:3] != (3, 13, 5) or struct.calcsize("P") != 8:
         parser.exit(2, "Python 3.13.5 x64 is required.\n")
+    if args.decode_air_reflex:
+        if any(v for k,v in vars(args).items() if k!="decode_air_reflex"):
+            parser.error("--decode-air-reflex cannot be combined with other commands")
+        import json
+        import tempfile
+        from echodzpro.readers.radar_reflex import read_radar, trace_geometry
+        from echodzpro.readers import ReaderError
+        import numpy as np
+        try:
+            result=read_radar(args.decode_air_reflex,cache_directory=tempfile.gettempdir())
+        except (ReaderError,OSError,ValueError) as exc:
+            parser.exit(1,f"ReflexW radar decode failed: {exc}\n")
+        p=result.profile
+        headers=np.frombuffer(result.trace_headers,dtype="u1").reshape(-1,154)
+        delays=trace_geometry(headers)["delay_ns"]
+        print(json.dumps(dict(source_sha256=p.source.sha256,header_sha256=p.companion_sha256,
+            stream=p.source.stream,samples=p.shape[0],traces=p.shape[1],
+            first_ns=float(p.sample_axes[0].values[0]),last_ns=float(p.sample_axes[0].values[-1]),
+            delay_min_ns=float(delays.min()),delay_max_ns=float(delays.max())),allow_nan=False))
+        return 0
     if args.decode_air:
         if any(v for k,v in vars(args).items() if k!="decode_air"):
             parser.error("--decode-air cannot be combined with other commands")

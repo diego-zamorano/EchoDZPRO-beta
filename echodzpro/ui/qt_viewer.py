@@ -362,7 +362,15 @@ class ProfilePlot(pg.PlotWidget):
             self.setLabel("bottom",g.x.label)
             self.setLabel("left",g.y.label)
             if p.modality is Modality.AIRBORNE:
-                label += f" | {p.shape[1]} traces × {p.shape[0]} samples | {p.sample_axes[0].values[1]:g} ns | No GPS attached"
+                dt = p.sample_axes[0].values[1]-p.sample_axes[0].values[0]
+                label += f" | {p.shape[1]} traces × {p.shape[0]} samples | {dt:g} ns"
+                if p.coordinates is None:
+                    label += " | No GPS attached"
+                if p.trace_headers is not None:
+                    from echodzpro.readers.radar_reflex import trace_geometry
+                    headers = np.frombuffer(p.trace_headers,dtype="u1").reshape(-1,154)
+                    if np.any(trace_geometry(headers)["delay_ns"] != 0):
+                        label += " | Per-trace time shifts not applied"
             self._base_notice=label + (" | Legacy 16-bit view (3-byte layout unvalidated)" if p.amplitude_unit==RAW3 else "") + (" | Sample index (no valid range)" if p.ping_depth is not None and g.y.label=="Sample index" else "")
             if self.notice is not None:
                 self.notice.setToolTip(label+" | Amplitude: "+p.amplitude_unit+

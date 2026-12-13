@@ -48,6 +48,33 @@ def test_geographic(window,tmp_path,monkeypatch):
     assert not window.track_plot.tiles.enabled
 
 
+def test_utm_batch_choice_is_remembered(window,tmp_path,monkeypatch):
+    from echodzpro.projects import Project
+    from echodzpro.ui import utm_compare
+    from echodzpro.ui.coordinate_settings import resolve_import, reference
+    entries = []
+    for index in range(3):
+        path = tmp_path / f"line{index}.bin"
+        (np.arange(120,dtype="<f4") + index).tofile(path)
+        csv = path.with_name(path.stem + "_UTM.csv")
+        csv.write_text("".join(f"{632834+i},6164289,183,{i+1}\n" for i in range(10)))
+        project = import_recording(path,dat_options=dict(samples_per_trace=12,
+            sample_rate_hz=8000.,csv_path=str(csv))).project
+        entries.extend(project.entries)
+    project = Project(entries)
+    calls = []
+    def choose(parent,name,tracks,**kwargs):
+        calls.append((name,kwargs["remaining"]))
+        return "EPSG:32718",True
+    monkeypatch.setattr(utm_compare,"choose",choose)
+    resolve_import(window,project,"many")
+    assert calls == [("line0.bin",2)]
+    assert all(reference(entry.profile,project,window.track_plot.map_settings)=="EPSG:32718"
+               for entry in project.entries)
+    resolve_import(window,project,"many")
+    assert len(calls)==1
+
+
 def test_utm(window,tmp_path,monkeypatch,qtbot):
     path = tmp_path/"line.bin"
     path.write_bytes(np.arange(120,dtype="<f4").tobytes())
@@ -57,6 +84,13 @@ def test_utm(window,tmp_path,monkeypatch,qtbot):
         assert len(fields)==2 and fields[1][1]==12
         return 8000.,12
     monkeypatch.setattr(qt_filter_form,"parameters",confirm)
+    from echodzpro.ui import utm_compare
+    choices = iter(["", "EPSG:32718"])
+    def select_zone(parent,name,tracks,*args,**kwargs):
+        assert name == "line.bin"
+        np.testing.assert_allclose(tracks[1]-tracks[0],np.tile([6.,0.],(10,1)),atol=1e-8)
+        return next(choices),False
+    monkeypatch.setattr(utm_compare,"choose",select_zone)
     window.open_rsd()
     p = window.plot.profile
     assert p.coordinates.crs is None and not window.track_plot.tiles.enabled
@@ -101,6 +135,8 @@ def test_fast_reflex_uses_embedded(window,tmp_path,monkeypatch,processed):
     from test_seismic_extended import reflex
     from echodzpro.readers.seismic_extended import read_extended
     path,_=reflex(tmp_path,True,processed)
+    from echodzpro.ui import utm_compare
+    monkeypatch.setattr(utm_compare,"choose",lambda *a,**kw:(None,False))
     original=read_extended(path,csv_path="")
     path.with_suffix(".csv").write_text("unverified external file")
     monkeypatch.setattr(QFileDialog,"getOpenFileNames",lambda *a:([str(path)],""))
@@ -113,3 +149,16 @@ def test_fast_reflex_uses_embedded(window,tmp_path,monkeypatch,processed):
     else:
         np.testing.assert_array_equal(p.coordinates.x,original.coordinates.x)
         np.testing.assert_array_equal(p.coordinates.y,original.coordinates.y)
+
+def test_zone_dialog(window):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QPushButton, QCheckBox
+    from echodzpro.ui.utm_compare import choose, Comparison
+    tracks = [np.array([[x,-34.59],[x+.01,-34.58]]) for x in (-70.36,-64.36)]
+    def click():
+        dlg = QApplication.activeModalWidget()
+        dlg.findChild(Comparison).grab()
+        dlg.findChild(QCheckBox).setChecked(True)
+        next(b for b in dlg.findChildren(QPushButton) if "32719" in b.text()).click()
+    QTimer.singleShot(80,click)
+    assert choose(window,"test",tracks,remaining=2)==("EPSG:32719",True)

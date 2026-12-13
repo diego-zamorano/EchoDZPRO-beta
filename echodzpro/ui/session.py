@@ -171,7 +171,7 @@ class Session:
             info=self._metadata.get(p.source)
             parts=[str(p.modality)]
             if p.modality is Modality.AIRBORNE:
-                parts.append(p.source.stream.split(":")[-1].upper())
+                parts.append(("ReflexW "+p.source.stream.split(":")[-1]) if p.source.stream.startswith("air:reflex:") else p.source.stream.split(":")[-1].upper())
             if side_of(p) and (info is None or info.side is None): parts.append(side_of(p))
             if info:
                 if info.side: parts.append(info.side)

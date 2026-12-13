@@ -14,8 +14,10 @@ from test_seismic_extended import reflex, csv_file
 @pytest.mark.parametrize("processed", [False, True])
 def test_reflex_gps_order(qtbot, tmp_path, monkeypatch, choice, processed):
     from echodzpro.ui.main import MainWindow
+    from echodzpro.ui import utm_compare
     from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
     p, header = reflex(tmp_path, True, processed)
+    monkeypatch.setattr(utm_compare,"choose",lambda *args,**kwargs:(None,False))
     csv = tmp_path / "nav_LatLon.csv"
     csv.write_text("-50,-73,180,1\n-51,-74,181,2\n-52,-75,182,3\n")
     original = read_extended(p, csv_path="")
