@@ -1,3 +1,7 @@
+# EchoDZPRO v0.45
+
+Add background recovery copies, File > Recover Project and a file picker for missing recordings. Verify replacements against saved hashes. Reject malformed profile records before loading sources.
+
 # EchoDZPRO v0.44
 
 Keep the session open during cancellation of background jobs. Show progress during project verification and save.

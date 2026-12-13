@@ -49,6 +49,8 @@ class MainWindow(QMainWindow):
         self._pair_cache = {}
         self._individual_sidevu = False
         self._dirty = False
+        from .recovery import Recovery
+        self.recovery = Recovery(self)
         self._unavailable_channels = ()
         f = QFile(str(Path(__file__).with_name("main.ui")))
         if not f.open(QIODevice.OpenModeFlag.ReadOnly):
@@ -252,6 +254,7 @@ class MainWindow(QMainWindow):
         self._action("open_rsd","Open File...",self.open_rsd,file,shortcut="Ctrl+O")
         self._action("open_project","Load Project...",self.open_rsd_project,file)
         self._action("save_project","Save Project...",self.save_rsd_project,file)
+        self._action("recover_project","Recover Project...",self.recover_project,file)
         self._action("undo","Undo",lambda:self._history_step("undo"),edit,shortcut="Ctrl+Z")
         self._action("redo","Redo",lambda:self._history_step("redo"),edit,shortcut="Ctrl+Shift+Z")
         self._action("add","Add Horizon",self.new_picking,picking)
@@ -361,6 +364,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self,event):
         super().showEvent(event)
+        self.recovery.timer.start()
         if not self._initial_layout:
             self._initial_layout=True
             QTimer.singleShot(0,self._set_initial_layout)
@@ -629,6 +633,7 @@ class MainWindow(QMainWindow):
 
     def attach_project(self,project,*,metadata=(),demo=False):
         self.session.attach(project,metadata=metadata,demo=demo)
+        self.recovery.reset()
         self.history.clear()
         self._unavailable_channels=()
         self._viewports.clear()
@@ -669,6 +674,7 @@ class MainWindow(QMainWindow):
                     dialog.reject()
             return
         if self._confirm_discard():
+            self.recovery.timer.stop()
             self.plot.stop()
             self.track_plot.stop_tiles()
             self.session.clear()
@@ -746,6 +752,12 @@ class MainWindow(QMainWindow):
     def open_multi_rsd(self):
         self.open_rsd()
 
+    def recover_project(self):
+        path,_=QFileDialog.getOpenFileName(self,"Recover project",str(self.recovery.directory),
+                                            "Recovery copies (*.echo)")
+        if path and self._confirm_discard():
+            self._import_transaction(path,"reopen", recovery=True)
+
     def open_rsd_project(self):
         path,_=QFileDialog.getOpenFileName(self,"Load project","","EchoDZPRO project (*.echo)")
         if path and self._confirm_discard():self._import_transaction(path,"reopen")
@@ -815,7 +827,7 @@ class MainWindow(QMainWindow):
         try:dlg.exec()
         finally:dlg.deleteLater()
 
-    def _import_transaction(self,path,operation):
+    def _import_transaction(self,path,operation, *, recovery=False):
         options={}
         if operation!="reopen":
             from echodzpro.readers.seismic_extended import canonical, reflex_header, reflex_info, segy_info, sibling
@@ -883,9 +895,27 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self,"Recording import failed",str(exc))
                 return
         kwargs={"dat_options":options} if options else {}
-        dlg=ImportDialog(path,self,operation=operation,project=self.session.project if operation=="append" else None,**kwargs)
+        from echodzpro.projects.storage import MissingSource
+        relocations = {}
+        dlg = None
         try:
-            result=dlg.execute()
+            while True:
+                dlg=ImportDialog(path,self,operation=operation,project=self.session.project if operation=="append" else None,**kwargs)
+                if relocations:
+                    dlg.worker.relocations = relocations.copy()
+                try:
+                    result=dlg.execute()
+                    break
+                except MissingSource as exc:
+                    if operation != "reopen" or exc.digest in relocations:
+                        raise
+                    replacement,_=QFileDialog.getOpenFileName(self,
+                        f"Locate {exc.path.name} (SHA-256 {exc.digest[:12]}...)","","All files (*)")
+                    if not replacement:
+                        return
+                    relocations[exc.digest] = replacement
+                    dlg.deleteLater()
+                    dlg = None
             info=[]
             for sid,hz in result.frequencies:
                 if len(hz)==1: info.append(ChannelInfo(sid,hz[0]/1000))
@@ -897,6 +927,8 @@ class MainWindow(QMainWindow):
                 self._unavailable_channels+=result.unavailable
             else:
                 self.attach_project(result.project,metadata=info)
+                if relocations or recovery:
+                    self._dirty = True
                 self._unavailable_channels=result.unavailable
             if operation!="reopen":
                 count=len({e.profile.source.sha256 for e in result.project.entries})
@@ -911,7 +943,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self,"Recording import failed",str(exc))
         finally:
-            dlg.deleteLater()
+            if dlg is not None:
+                dlg.deleteLater()
 
     def inspect_files(self):
         paths,_=QFileDialog.getOpenFileNames(self,"Inspect recordings","",

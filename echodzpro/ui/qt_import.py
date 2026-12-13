@@ -17,6 +17,8 @@ class ImportWorker(QThread):
     def run(self):
         try:
             storage = {}
+            if self.operation == "reopen" and getattr(self, "relocations", None):
+                storage["relocations"] = self.relocations
             if self.operation != "save":
                 directory = os.environ.get("ECHODZPRO_CACHE_DIRECTORY")
                 if directory:

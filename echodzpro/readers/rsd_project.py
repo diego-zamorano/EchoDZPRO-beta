@@ -52,7 +52,7 @@ def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_B
     for item in annotations:project.set_marks(*item)
     return TraditionalImport(project,tuple(frequencies),tuple(unavailable))
 
-def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, mixed=False, cache_directory=None):
+def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUDGET, mixed=False, cache_directory=None, relocations=None):
     token=token or CancellationToken()
     if type(max_profile_bytes) is not int or max_profile_bytes<=0:
         raise ValueError("Invalid project memory budget.")
@@ -75,7 +75,7 @@ def reopen_rsd(path, *, token=None, progress=None, max_profile_bytes=DEFAULT_BUD
         nonlocal used
         if amount+used>max_profile_bytes:raise BudgetExceeded("Cut replay exceeds shared memory budget.")
         used+=amount
-    project=load_project(path,loader,token=token,reserve_cut=reserve_cut,cache_directory=cache_directory)
+    project=load_project(path,loader,token=token,reserve_cut=reserve_cut,cache_directory=cache_directory,relocations=relocations)
     sources={e.profile.source for e in project.entries}
     return TraditionalImport(project,tuple(f for r in cache.values() for f in r.frequencies if f[0] in sources),
                              tuple(f"{p.name}: {m}" for p,r in cache.items() for m in r.unavailable))

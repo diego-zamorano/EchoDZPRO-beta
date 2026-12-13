@@ -23,6 +23,12 @@ MAX_MANIFEST_BYTES = 64 * 1024**2
 class ProjectError(ValueError): pass
 
 
+class MissingSource(ProjectError):
+    def __init__(self, path, digest):
+        self.path, self.digest = path, digest
+        super().__init__(f"Recording not found: {path}")
+
+
 def fields(obj, *names):
     if not isinstance(obj, dict) or set(obj) != set(names):
         raise ProjectError("Invalid manifest object fields.")
@@ -240,6 +246,8 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
         # Validate IDs before reading sources.
         ids = set()
         for row in obj["profiles"]:
+            if not isinstance(row, dict):
+                raise ProjectError("Invalid profile record.")
             names=("id","path","relative","sha256","stream","modality","fingerprint","catalog")
             fields(row, *names, *(("processing",) if obj["schema"]>=2 else ()), *(("dat_metadata",) if obj["schema"] in (4,5) and row.get("stream") in ("bubbles:dat",*STREAMS) else ()), *(("cut",) if obj["schema"]==5 and "cut" in row else ()))
             id = text(row["id"], "Profile ID")
@@ -266,7 +274,10 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
                 raise ProjectError("Source path requires explicit relocation.")
             source = Path(replacement) if replacement is not None else (path.parent / locator if row["relative"] else locator)
             token.check()
-            source = verify_source(source, sid.sha256, checked, token)
+            try:
+                source = verify_source(source, sid.sha256, checked, token)
+            except FileNotFoundError as exc:
+                raise MissingSource(source, sid.sha256) from exc
             profile = loader(source, sid, modality, row["dat_metadata"]) if "dat_metadata" in row else loader(source, sid, modality)
             token.check()
             if not isinstance(profile, Profile) or profile.source != sid or profile.modality != modality:

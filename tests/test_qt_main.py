@@ -300,6 +300,79 @@ def test_sidevu_real_import_and_overview(window,tmp_path,monkeypatch):
     assert called==["SideVu — paired overview"]
 
 
+def test_offline_recovery(window, tmp_path, monkeypatch):
+    from PySide6.QtNetwork import QNetworkReply
+    from PySide6.QtWidgets import QMessageBox
+    from echodzpro.ui.qt_tiles import TileLayer
+    from test_rsd_project import files
+    a,_ = files(tmp_path)
+    monkeypatch.setattr(TileLayer,"schedule",lambda self,*args:None)
+    window._import_transaction(str(a),"import")
+    original = window.session.project
+    track = window.track_plot.active_track
+    assert track is not None
+    layer = TileLayer(window.track_plot)
+    events = []
+    layer.unavailable.connect(events.append)
+    class Offline:
+        def error(self): return QNetworkReply.NetworkError.HostNotFoundError
+        def deleteLater(self): pass
+    key = (0,0,0)
+    layer.enabled = True
+    layer.wanted = {key}
+    layer.pending[key] = Offline()
+    layer.finished(key,layer.pending[key],layer.generation)
+    assert events == [True] and not layer.pending
+    layer.retry()
+    assert not events[-1] and not layer.failed
+    errors = []
+    monkeypatch.setattr(QMessageBox,"warning",lambda w,t,m:errors.append(m))
+    corrupt = tmp_path / "broken.echo"
+    corrupt.write_bytes(b'{"format":"EchoDZPRO","schema":5,"active":"a","profiles":[null]}')
+    window._import_transaction(str(corrupt),"reopen")
+    assert errors and window.session.project is original
+    assert window.track_plot.active_track is track
+
+
+def test_recover_relocate_and_rollback(window, qtbot, tmp_path, monkeypatch):
+    from test_rsd_project import files
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from echodzpro.projects import storage
+    a,b = files(tmp_path)
+    window.recovery.directory = tmp_path / "recovery"
+    errors = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda w,t,m: errors.append(m))
+    window._import_transaction([str(a),str(b)], "many")
+    original = window.session.project
+    assert window._dirty and not errors
+    def autosave():
+        window.recovery.save()
+        qtbot.waitUntil(lambda: window.recovery.worker is None)
+    autosave()
+    copy = window.recovery.path
+    before = copy.read_bytes()
+    assert window._dirty
+    with monkeypatch.context() as patch:
+        def full(*args):
+            raise OSError(28, "No space left on device")
+        patch.setattr(storage.os,"fsync",full)
+        autosave()
+        assert "failed" in window.statusBar().currentMessage()
+    assert copy.read_bytes() == before and not list(copy.parent.glob(".echo-*.tmp"))
+    moved = a.rename(tmp_path / "moved.RSD")
+    monkeypatch.setattr(window, "_confirm_discard", lambda: True)
+    for replacement in ("",str(b),str(moved)):
+        answers = iter([str(copy), replacement])
+        monkeypatch.setattr(QFileDialog,"getOpenFileName", lambda *args:(next(answers),""))
+        window.recover_project()
+        if replacement != str(moved):
+            assert window.session.project is original
+    assert len(errors) == 1 and "SHA-256" in errors[0]
+    assert window.session.project is not original and window._dirty
+    assert moved in [e.path for e in window.session.project.entries]
+    assert copy.read_bytes() == before
+
+
 def test_multi_rsd_save_reopen_and_map(window,tmp_path,monkeypatch):
     from test_rsd_project import files
     from PySide6.QtWidgets import QFileDialog
@@ -473,7 +546,7 @@ def test_workspace_layout_and_menu(window,qtbot):
     from PySide6.QtWidgets import QToolButton,QWidget,QSplitter
     from PySide6.QtCore import Qt
     file=window.menuBar().actions()[0].menu()
-    assert [a.text() for a in file.actions()]==["Open File...","Load Project...","Save Project...","Export..."]
+    assert [a.text() for a in file.actions()]==["Open File...","Load Project...","Save Project...","Recover Project...","Export..."]
     assert window.actions["undo"].shortcut().toString()=="Ctrl+Z"
     assert window.actions["redo"].shortcut().toString()=="Ctrl+Shift+Z"
     top=window.findChild(QWidget,"mainTools")
