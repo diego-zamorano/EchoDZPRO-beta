@@ -1,4 +1,8 @@
-# EchoDZPRO v0.47
+# EchoDZPRO v0.48
+
+For the Windows beta, extract the entire ZIP and double-click EchoDZPRO.exe. Keep the _internal folder beside it. Run Verify_Windows.bat for an offline scientific and graphical startup check. The report is written to the Windows temporary directory. The check does not require a recording.
+
+To rebuild from source, use Build_Windows.bat with Python 3.13.5 x64. The default build environment is .build-env. Set ECHO_BUILD_ENV to use a separate dedicated environment.
 
 See docs/auditoria_v0_47.md for scientific checks and limits, and docs/validacion_v0_46.md for the Windows interface audit.
 

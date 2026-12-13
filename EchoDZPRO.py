@@ -70,6 +70,9 @@ def main(argv=None):
         except (ValueError, OSError) as exc:
             parser.exit(1, f"Inventory check failed: {exc}\n")
         print("Inventory OK:", stats)
+        if getattr(sys, "frozen", False):
+            from echodzpro.runtime_check import check_runtime
+            check_runtime()
         return 0
     try:
         if args.probe_gui:

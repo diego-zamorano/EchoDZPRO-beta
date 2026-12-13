@@ -1,3 +1,7 @@
+# EchoDZPRO v0.48 beta
+
+Use a dedicated Windows build environment. Include projection data, raster drivers, UI resources and dependency notices. Verify the packaged runtime with an isolated search path, a synthetic band-pass, a projection control, GeoTIFF readback and a Qt window cycle.
+
 # EchoDZPRO v0.47
 
 Add full Garmin index and amplitude comparisons, Dickson acquisition checks, ReflexW orientation diagnostics and independent velocity and filter checks. See docs/auditoria_v0_47.md for calibration limits.
