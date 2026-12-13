@@ -110,3 +110,45 @@ def test_reflex_relation(stamp, reverse):
     assert error.max() < .01
     assert before == hashes()
     print(stamp, nt, ns, reverse, error.max())
+
+@pytest.mark.parametrize("stamp,start", [("14-25-39",11166), ("14-43-52",12504)])
+def test_reflex_overlap_clock_independent(stamp, start):
+    """Locate each short BIN independently of CSV, then check both GPS exports."""
+    directory = os.getenv("ECHODZPRO_REFLEX_DIRECTORY")
+    if not directory:
+        pytest.skip("Requires paired Dickson exports and long Bubbles profile")
+    folder = Path(directory)
+    def one(time, suffix):
+        path, = folder.glob("*"+time+suffix)
+        return path
+    def fingerprints():
+        result = {}
+        for time in ("14-31-04", stamp):
+            for suffix in (".bin", "_UTM.csv", "_LatLon.csv"):
+                path = one(time,suffix)
+                with path.open("rb") as stream:
+                    result[path] = hashlib.file_digest(stream,"sha256").hexdigest()
+        return result
+    before = fingerprints()
+    def samples(time):
+        return np.memmap(one(time,".bin"),mode="r",dtype="<f4").reshape(-1,3920)
+    merged, short = samples("14-31-04"), samples(stamp)
+    assert merged.shape == (13639,3920) and short.shape == (669,3920)
+    # Every retained trace must have exactly one match, without assuming order.
+    index = {}
+    for i, trace in enumerate(merged):
+        index.setdefault(hashlib.sha256(trace).digest(), []).append(i)
+    hits = [index.get(hashlib.sha256(trace).digest(), []) for trace in short]
+    assert hits[0] == []
+    assert hits[1:] == [[i] for i in range(start+1, start+669)]
+    section = merged[start:start+669]
+    np.testing.assert_array_equal(short[1:].view("<u4"), section[1:].view("<u4"))
+    assert np.ptp(short[0]) == np.ptp(section[0]) == 0
+    assert short[0,0] != section[0,0]
+    for suffix in ("_LatLon.csv","_UTM.csv"):
+        long_xyz = np.loadtxt(one("14-31-04",suffix), delimiter=",")[:, :3]
+        xyz = np.loadtxt(one(stamp,suffix), delimiter=",")[:, :3]
+        starts = np.flatnonzero(np.all(long_xyz == xyz[0],axis=1))
+        assert [i for i in starts if np.array_equal(long_xyz[i:i+669],xyz)] == [start]
+        assert np.count_nonzero(np.all(long_xyz[start:start+669] == xyz[::-1],axis=1)) == 1
+    assert fingerprints() == before
