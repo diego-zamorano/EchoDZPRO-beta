@@ -65,11 +65,7 @@ class ProcessingPanel:
         add.setMenu(menu)
         add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         button("rename","Edit layer parameter",self.edit)
-        button("stretch_v","Move layer up (later)",lambda:self.move(1))
-        button("shrink_v","Move layer down (earlier)",lambda:self.move(-1))
         button("delete","Delete layer",self.delete)
-        button("undo","Undo session change",lambda:self.command("undo"))
-        button("redo","Redo session change",lambda:self.command("redo"))
         row.addStretch(1)
         self.widget.currentItemChanged.connect(lambda *_:self.enable())
         self.widget.itemDoubleClicked.connect(lambda *_:self.edit())
@@ -167,14 +163,6 @@ class ProcessingPanel:
         self.migration_menu.setEnabled(seismic)
         self.paste_action.setEnabled(seismic and bool(self.paste_sources()))
         for key in ("rename","delete"): self.buttons[key].setEnabled(l is not None and not l.locked)
-        for key,delta in (("stretch_v",1),("shrink_v",-1)):
-            enabled=False
-            if l is not None and not l.locked:
-                a=h.current.layers;i=a.index(l);j=i+delta
-                enabled=0<=j<len(a) and not a[j].locked
-            self.buttons[key].setEnabled(enabled)
-        self.buttons["undo"].setEnabled(self.window.history.can_undo)
-        self.buttons["redo"].setEnabled(self.window.history.can_redo)
 
     def command(self,op,label="Edit processing layer"):
         if isinstance(op,str):

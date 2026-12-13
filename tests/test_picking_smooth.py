@@ -17,7 +17,7 @@ def test_manual_shape_preserving_and_exact_anchors():
     y,prov,_=c.project(1)
     np.testing.assert_allclose(y[[0,20,40]],[1,2.5,1.5])
     assert np.all(np.diff(y[:21])>=0) and np.all(np.diff(y[20:])<=0)
-    assert abs(y[20]-y[19])<.03 and abs(y[21]-y[20])<.03
+    np.testing.assert_allclose(y,np.interp(np.arange(41),[0,20,40],[1,2.5,1.5]))
     assert prov[1]==Provenance.INTERPOLATED and prov[20]==Provenance.MANUAL
     assert updates==manual_segment(p,anchors[::-1])
 
@@ -64,3 +64,13 @@ def test_smart_anchor_contrast_rejects_weak_traces():
     assert all(out[j][1] is not None for j in [0,1,7,12,19])
     with pytest.raises(ValueError,match="contrast"):
         smart_anchors(profile(np.ones((101,20))),[(0,40),(19,40)])
+
+
+def test_manual_rsd_bottom_uses_clock_and_secondary_uses_position():
+    p=profile(np.ones((101,3)))
+    p=Profile(source=p.source,modality=p.modality,amplitudes=p.amplitudes,
+              record_ids=p.record_ids,amplitude_unit=p.amplitude_unit,
+              sample_axes=p.sample_axes,trace_axes=[Axis("acquisition_time",[0,1,4],"ms")])
+    anchors=[(0,20),(2,60)]
+    assert manual_segment(p,anchors,bottom=True)[1][1].value==1.5
+    assert manual_segment(p,anchors)[1][1].value==2.

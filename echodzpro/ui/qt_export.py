@@ -122,3 +122,43 @@ def export_active(window):
         window.statusBar().showMessage(f'Export saved: {result}')
     except Cancelled:window.statusBar().showMessage('Export cancelled.')
     except Exception as exc:QMessageBox.warning(window,'Export failed',str(exc))
+
+
+def export_picking(window):
+    from .qt_filter_form import parameters
+    from echodzpro.products import export_interpretation
+    from pathlib import Path
+    entry=window.session.active
+    horizon=window.session.selected_horizon
+    if entry is None or horizon is None:return
+    p=entry.profile
+    try:
+        if p.coordinates is None:
+            raise ValueError("Picking export requires horizontal coordinates.")
+        if not horizon.picks:
+            raise ValueError("Select a horizon with picks.")
+        formats={"XYZ text (*.txt)":".txt","Google Earth (*.kmz)":".kmz",
+                 "Shapefile bundle (*.zip)":".zip"}
+        vertical="two-way time (ms)" if entry.catalog.unit=="ms" else "acoustic depth (m)"
+        result=parameters(window,f"Export Picking | P{horizon.id} {horizon.name}",[
+            ("Format",formats,".txt"),("Points to keep (%)",100.,.1,100.)],
+            f"Z represents {vertical}. 100% keeps every located pick. "
+            "Lower values evenly sample the located picks in trace order (minimum 0.1%).")
+        if result is None:return
+        suffix,percent=result
+        source=_crs(window,p)
+        target=entry.path.with_name(f"{entry.path.stem}_P{horizon.id}{suffix}")
+        path,_=QFileDialog.getSaveFileName(window,"Export Picking",str(target),
+                                            next(k for k,v in formats.items() if v==suffix))
+        if not path:return
+        if not Path(path).suffix:path+=suffix
+        if Path(path).suffix.lower()!=suffix:raise ValueError("Check output extension.")
+        def job(token,progress):
+            return export_interpretation(p,path,catalog=entry.catalog,horizon_id=horizon.id,
+                                         percent=percent,source_crs=source,token=token)
+        dialog=ExportDialog(job,window)
+        try:dialog.execute()
+        finally:dialog.deleteLater()
+        window.statusBar().showMessage(f"Picking exported to {path}")
+    except Cancelled:window.statusBar().showMessage("Picking export cancelled.")
+    except Exception as exc:QMessageBox.warning(window,"Export Picking",str(exc))

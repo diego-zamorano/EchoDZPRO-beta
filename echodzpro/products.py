@@ -48,7 +48,7 @@ FIELDS=("record_id","kind","label","value","unit","provenance","error","x","y","
         "y_unit","source","stream","source_crs","crs_origin","group","vertex")
 
 
-def interpretation_rows(p,catalog,marks,source_crs,origin,token,pair=None,*,geographic=False):
+def interpretation_rows(p,catalog,marks,source_crs,origin,token,pair=None,*,geographic=False,selection=None):
     from .ui.viewer import geometry
     from .ui.map_model import trace_at_cursor
     from .waypoints import bottom_position
@@ -74,12 +74,16 @@ def interpretation_rows(p,catalog,marks,source_crs,origin,token,pair=None,*,geog
                 profile.source.sha256,profile.source.stream,crs,origin or "",group,vertex)
     if catalog is not None:
         for h in catalog.horizons:
+            if selection is not None and h.id!=selection[0]:continue
             values,prov,errors=catalog.project(h.id,p)
-            for j,v in enumerate(values):
+            for j in range(len(values)) if selection is None else selection[1]:
+                j=int(j)
+                v=values[j]
                 good=np.isfinite(v)
                 yield row(p,j,"horizon",f"P{h.id} {h.name}",float(v) if good else None,
                           catalog.unit,str(prov[j]) if good else "",
                           float(errors[j]) if np.isfinite(errors[j]) else None,h.id)
+    if selection is not None:return
     if p.ping_depth is not None:
         for j,value in enumerate(p.ping_depth.bottom):
             yield row(p,j,"bottom","Recorded bottom",float(value) if np.isfinite(value) else None,"m","instrument")
@@ -104,28 +108,56 @@ def interpretation_rows(p,catalog,marks,source_crs,origin,token,pair=None,*,geog
 
 
 def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=None,
-                          crs_origin=None,token=None):
+                          crs_origin=None,token=None,horizon_id=None,percent=100.):
     token=token or CancellationToken()
     suffix=Path(path).suffix.lower()
-    if suffix not in (".zip",".kmz",".csv",".mat"):raise ValueError("Unknown interpretation format.")
+    if horizon_id is not None:
+        if catalog is None or not .1<=percent<=100:
+            raise ValueError("Choose a horizon and 0.1 to 100 percent.")
+        if suffix not in (".txt",".zip",".kmz"):
+            raise ValueError("Choose TXT, KMZ or Shapefile ZIP.")
+    elif suffix not in (".zip",".kmz",".csv",".mat"):raise ValueError("Unknown interpretation format.")
     c=p.coordinates
     crs=None
     if c and (source_crs or c.crs):
         crs,how=_source(p,source_crs)
         crs_origin=crs_origin or how
         source_crs=crs.to_string()
-    if suffix in (".zip",".kmz") and crs is None:
+    if suffix in (".zip",".kmz",".txt") and crs is None:
         raise ValueError("Geographic products require a verified CRS.")
     info=metadata(p,product="Interpretation",source_crs=source_crs,crs_origin=crs_origin,
                   output_crs="EPSG:4326" if suffix==".kmz" else source_crs,
                   missing="Blank CSV fields or NaN. GIS omits points without locations or picks.",
                   vertical="Depth relative to acoustic origin. TWT in ms. SideVu signed slant range.")
+    if horizon_id is not None:
+        horizon=catalog.get(horizon_id)
+        info.update(horizon=horizon.name,color=horizon.color,percent=percent,unit=catalog.unit)
+
     def rows():
+        if horizon_id is not None:
+            values=catalog.project(horizon_id,p)[0]
+            eligible=np.flatnonzero(np.isfinite(values) & p.coordinates.horizontal_valid)
+            if not len(eligible):
+                raise ValueError("No picks with valid coordinates on this horizon.")
+            count=max(1,int(np.floor(len(eligible)*percent/100+.5)))
+            indices=np.linspace(0,len(eligible)-1,count).round().astype(int)
+            if count==1:indices[0]=len(eligible)//2
+            info.update(eligible=len(eligible),missing_location=int(np.isfinite(values).sum()-len(eligible)))
+            yield from interpretation_rows(p,catalog,(),source_crs,crs_origin,token,
+                geographic=suffix==".kmz",selection=(horizon_id,eligible[indices]))
+            return
         yield from interpretation_rows(p,catalog,marks,source_crs,crs_origin,token,pair,
                                        geographic=suffix==".kmz")
     def write(q):
         count=0
-        if suffix==".csv":
+        if suffix==".txt":
+            with q.open("w",encoding="utf8",newline="") as f:
+                z="TWT_ms" if catalog.unit=="ms" else "Depth_m"
+                f.write(f"# X\tY\t{z}  CRS={source_crs}  P{horizon_id}\n")
+                for row in rows():
+                    f.write(f"{row[7]}\t{row[8]}\t{row[3]}\n")
+                    count+=1
+        elif suffix==".csv":
             with q.open("w",encoding="utf-8-sig",newline="") as f:
                 writer=csv.writer(f)
                 writer.writerow(FIELDS)

@@ -130,7 +130,9 @@ def load_catalog(profile, obj):
             edits.append((TraceKey(profile.source, record), Pick(value, prov, uncertainty)))
         temp = temp.edit_bottom(edits) if role is Role.BATHYMETRY else temp.edit(id, edits)
         temp = temp.properties(id, locked=row["locked"])
-        horizons.append(replace(temp.get(id), data_revision=data_revision))
+        from echodzpro.picking.catalog import distinct_color
+        color=distinct_color(row["color"],horizons)
+        horizons.append(replace(temp.get(id), color=color, data_revision=data_revision))
     active, next_id = index(obj["active"]), index(obj["next_id"])
     ids = {h.id for h in horizons}
     if active not in ids or next_id <= last or (profile.modality is not Modality.SEISMICS and 1 not in ids):

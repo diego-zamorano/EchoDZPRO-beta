@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 import math
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 from scipy.signal import savgol_filter
 from scipy.ndimage import median_filter
 from echodzpro.domain import Modality, AxisKind
@@ -64,13 +63,13 @@ def _supported(d,mask,j,v):
     if k<len(d) and d[k]==v:return bool(mask[k,j])
     return bool(0<k<len(d) and mask[k-1,j] and mask[k,j])
 
-def manual_segment(p,anchors,*,max_traces=4000,max_cells=16_000_000):
+def manual_segment(p,anchors,*,bottom=False,max_traces=4000,max_cells=16_000_000):
     if p.modality is not Modality.SEISMICS:
-        return rsd.manual_segment(p,anchors,max_traces=min(max_traces,2000),max_cells=min(max_cells,4_000_000))
+        return rsd.manual_segment(p,anchors,bottom=bottom,max_traces=min(max_traces,2000),max_cells=min(max_cells,4_000_000))
     js,points=_anchors(p,anchors,max_traces,max_cells)
     if len(js)==1:return ((p.key_at(js[0]),points[js[0]][1]),)
     cols=np.arange(js[0],js[-1]+1);d=axis(p);mask=p.valid_mask
-    guide=PchipInterpolator(js,[points[j][1].value for j in js])(cols)
+    guide=np.interp(cols,js,[points[j][1].value for j in js])
     return tuple((p.key_at(int(j)),points[j][1] if j in points else
                   Pick(float(v),Provenance.INTERPOLATED) if _supported(d,mask,j,v) else None)
                  for j,v in zip(cols,guide))

@@ -90,3 +90,26 @@ def test_products(tmp_path):
     for ext in ("zip","kmz"):
         with zipfile.ZipFile(tmp_path/("a."+ext)) as z:
             assert json.loads(z.read("metadata.json"))["exported"]==3
+
+
+def test_single_horizon_density(tmp_path):
+    from echodzpro.picking import PickingCatalog,Pick
+    from echodzpro.products import export_interpretation
+    import zipfile, shapefile, io
+    p=data()
+    catalog=PickingCatalog(p).add()
+    catalog=catalog.edit(2,[(p.key_at(j),Pick(3.)) for j in range(128) if j!=5])
+    def write(name,percent):
+        path=tmp_path/name
+        export_interpretation(p,path,catalog=catalog,horizon_id=2,percent=percent)
+        return path
+    xyz=np.loadtxt(write("all.txt",100))
+    assert xyz.shape==(126,3)
+    assert np.all(xyz[:,2]==3)
+    np.testing.assert_array_equal(np.loadtxt(write("half.txt",50))[[0,-1]],xyz[[0,-1]])
+    with zipfile.ZipFile(write("small.kmz",.1)) as z:
+        assert json.loads(z.read("metadata.json"))["exported"]==1
+    with zipfile.ZipFile(write("half.zip",50)) as z:
+        reader=shapefile.Reader(**{key:io.BytesIO(z.read("points."+key)) for key in ("shp","shx","dbf")})
+        assert len(reader)==63 and reader.record(0)["label"].startswith("P2")
+    with pytest.raises(ValueError):write("zero.txt",0)

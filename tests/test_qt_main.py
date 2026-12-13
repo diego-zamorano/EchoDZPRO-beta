@@ -196,7 +196,7 @@ def test_processing_panel(window):
     row=window.processing.itemWidget(window.processing.item(0))
     row.findChild(QToolButton,"visibleLayerButton").click()
     np.testing.assert_allclose(window.plot.frame.data,before)
-    panel.buttons["undo"].click()
+    window.actions["undo"].trigger()
     np.testing.assert_allclose(window.plot.frame.data,before*2)
     window.channel_selector.setCurrentIndex(1)
     assert window.processing.count()==1
@@ -1180,3 +1180,20 @@ def test_reflector_two_stage(window,qtbot):
     qtbot.keyClick(window.plot,Qt.Key.Key_Return)
     assert window.session.active.catalog is not before
     assert not any(b.isVisible() for b in tool.bands)
+
+
+def test_horizon_toolbar(window):
+    from PySide6.QtWidgets import QToolButton,QWidget
+    window.open_demo()
+    window.profiles.setCurrentRow(4)
+    window.actions["show_picking_toolbar"].trigger()
+    tools=window.findChild(QWidget,"pickingTools")
+    direct=[b.defaultAction() for b in tools.findChildren(QToolButton) if b.defaultAction()]
+    assert direct==[window.actions["pick_manual"],window.actions["pick_smart"]]
+    assert window.actions["add"].text()=="Add Horizon"
+    assert not window.horizon_selector.itemIcon(0).isNull()
+    assert not {"undo","redo","stretch_v","shrink_v"} & window.processing_panel.buttons.keys()
+    c=window.session.active.catalog
+    for _ in range(15):c=c.add()
+    assert len(set(h.color for h in c.horizons))==len(c.horizons)
+    with pytest.raises(ValueError):c.properties(2,color=c.get(1).color.lower())

@@ -177,7 +177,7 @@ def test_single_horizon_append(mode,tmp_path):
     assert result.active_id==3 and result.next_id==4
     h=result.get(3)
     assert h.picks==c.get(2).picks and h.locked and not h.visible
-    assert h.name=="Layer B" and h.color=="#ff0011"
+    assert h.name=="Layer B" and h.color not in {old.color for old in c.horizons}
     with pytest.raises(ValueError):
         load_picking(profile(mode,record_ids=[9,12,44,71]),path)
 

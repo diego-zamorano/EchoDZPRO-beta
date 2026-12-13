@@ -73,6 +73,19 @@ class Horizon:
         return self.role is Role.BATHYMETRY
 
 
+def distinct_color(preferred, horizons):
+    used={h.color.upper() for h in horizons}
+    for color in (preferred,*_PALETTE):
+        if color.upper() not in used:
+            return color
+    # Odd step visits each 24-bit RGB value once.
+    for i in range(1,2**24+1):
+        color=f"#{(i*0x9E3779)&0xFFFFFF:06X}"
+        if color not in used:
+            return color
+    raise ValueError("No distinct horizon color available.")
+
+
 def _new_horizon(id, name, role):
     return Horizon(id, text(name, "Horizon name"), _PALETTE[(id-1) % len(_PALETTE)],
                    role, True, False, MappingProxyType({}))
@@ -147,6 +160,7 @@ class PickingCatalog:
     def add(self, name=None):
         id = index(self.next_id, "Next horizon ID")
         h = _new_horizon(id, f"Horizon {id}" if name is None else name, Role.HORIZON)
+        h=replace(h,color=distinct_color(h.color,self.horizons))
         return self._copy(horizons=self.horizons+(h,), active_id=id,
                           next_id=id+1, revision=self.revision+1)
 
@@ -164,6 +178,8 @@ class PickingCatalog:
             c = changes["color"]
             if not isinstance(c, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", c):
                 raise ValueError("Color must be #RRGGBB.")
+            if any(h.id!=id and h.color.lower()==c.lower() for h in self.horizons):
+                raise ValueError("Another horizon already uses this color.")
         for k in ("visible", "locked"):
             if k in changes and type(changes[k]) is not bool:
                 raise TypeError(f"{k} must be bool.")

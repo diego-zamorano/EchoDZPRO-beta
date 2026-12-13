@@ -137,3 +137,9 @@ def test_reflector_dickson_matlab_reference():
     np.testing.assert_allclose([v.value for _,v in out],expected["v"][0],rtol=0,atol=1e-9)
     inferred=[v.provenance==Provenance.INTERPOLATED for _,v in out]
     np.testing.assert_array_equal(inferred,expected["weak"][0])
+
+
+def test_manual_linear_last_anchor_wins():
+    p,_=profile()
+    segment=manual_segment(p,[(4,80),(6,70),(8,80),(6,88)])
+    np.testing.assert_array_equal([pick.value for _,pick in segment],[20,21,22,21,20])

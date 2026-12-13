@@ -124,15 +124,19 @@ def _supported(p,j,v):
         if 0<=i<len(d) and abs(d[i]-v)<=tol: return bool(mask[i])
     return bool(0<k<len(d) and mask[k-1] and mask[k])
 
-def manual_segment(p, anchors, *, max_traces=2000, max_cells=4_000_000):
-    """Shape-preserving cubic through manual anchors; never extrapolate.
+def manual_segment(p, anchors, *, bottom=False, max_traces=2000, max_cells=4_000_000):
+    """Linear segments through manual anchors; never extrapolate.
     With two anchors the guide is linear. Invalid sampled support is a gap.
     """
-    from scipy.interpolate import PchipInterpolator
     js,points=_anchors(p,anchors,max_traces,max_cells)
     if len(js)==1:return ((p.key_at(js[0]),points[js[0]]),)
     cols=np.arange(js[0],js[-1]+1)
-    guide=PchipInterpolator(js,[points[j].value for j in js])(cols)
+    positions,knots=cols,js
+    if bottom:
+        clock=next((a.values for a in p.trace_axes if a.kind=="acquisition_time"),None)
+        if clock is not None and np.isfinite(clock[cols]).all() and np.all(np.diff(clock[cols])>0):
+            positions,knots=clock[cols],clock[js]
+    guide=np.interp(positions,knots,[points[j].value for j in js])
     return tuple((p.key_at(int(j)),points[j] if j in points else
                   Pick(float(v),Provenance.INTERPOLATED) if _supported(p,j,v) else None)
                  for j,v in zip(cols,guide))

@@ -1,3 +1,7 @@
+# EchoDZPRO v0.43.2
+
+Use Picking > Add Horizon to add a horizon. The optional picking toolbar provides Manual Picking, Smart Picking and Picking Settings. Use Picking Settings to load, save or export the selected picking. XYZ text stores native horizontal coordinates with acoustic depth (m) or seismic TWT (ms). KMZ and Shapefile ZIP carry those values as attributes. Choose 0.1 to 100 percent of located picks in trace order.
+
 # EchoDZPRO v0.43.1
 
 Processing > 1D Filter > FFT Band-pass starts at 100 Hz, 700 Hz and 10% cosine transition when supported by the sampling rate. Apply updates the same layer until Close. Reopening from Processing creates a new layer. Double-click a layer to edit it.

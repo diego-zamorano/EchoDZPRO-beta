@@ -89,7 +89,8 @@ class MainWindow(QMainWindow):
         self.channel_selector.view().setMinimumWidth(420)
         self.horizon_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.horizon_selector.setMinimumContentsLength(8)
-        self.horizon_selector.setMaximumWidth(160)
+        self.horizon_selector.setMaximumWidth(210)
+        self.horizon_selector.setMinimumWidth(155)
         self.channel_selector.currentIndexChanged.connect(self._channel_combo_changed)
         self.horizon_selector.currentIndexChanged.connect(self._horizon_combo_changed)
         self.trace_slider.setRange(0,SLIDER_MAX)
@@ -233,22 +234,26 @@ class MainWindow(QMainWindow):
         self._action("save_project","Save Project...",self.save_rsd_project,file)
         self._action("undo","Undo",lambda:self._history_step("undo"),edit,shortcut="Ctrl+Z")
         self._action("redo","Redo",lambda:self._history_step("redo"),edit,shortcut="Ctrl+Shift+Z")
-        self._action("add","New Picking",self.new_picking,picking,pickbar)
+        self._action("add","Add Horizon",self.new_picking,picking)
         self._action("delete","Delete horizon",lambda:self._command("delete"),picking)
         self._action("rename","Rename horizon...",self.rename,picking)
         self._action("color","Horizon color...",self.change_color,picking)
         self._action("visibility","Toggle horizon visibility",self.toggle_visibility,picking)
         self._action("lock","Toggle horizon lock",self.toggle_lock,picking)
-        for key,title,mode in (("pick_manual","Manual pick","manual"),("pick_gap","Eraser — erase pick / gap","gap"),("pick_smart","Smart Picking","smart")):
-            self._action(key,title,lambda m=mode:self.plot.picking_tool.start(m),picking,pickbar if mode=="smart" else None)
+        for key,title,mode in (("pick_manual","Manual Picking","manual"),("pick_gap","Eraser — erase pick / gap","gap"),("pick_smart","Smart Picking","smart")):
+            self._action(key,title,lambda m=mode:self.plot.picking_tool.start(m),picking,pickbar if mode in ("manual","smart") else None)
         self._action("pick_auto","Detect bottom (P1)...",self.auto_bottom,picking)
-        self._action("pick_settings","Picking detection settings...",self.pick_settings,picking)
-        self._action("save_picking","Save Picking",self.save_picking,picking,pickbar)
-        self._action("load_picking","Load Picking",self.load_picking,picking,pickbar)
+        self._action("pick_settings","Picking detection settings...",self.pick_settings,None)
+        detail=picking.addMenu("Picking Settings")
+        self.picking_settings_menu=detail
+        self._action("load_picking","Load Picking...",self.load_picking,detail)
+        self._action("save_picking","Save Picking...",self.save_picking,detail)
+        self._action("export_picking","Export Picking...",self.export_picking,detail)
+        detail.addSeparator()
         pick_menu=QToolButton(self);pick_menu.setObjectName("pickingMenuButton");pick_menu.setIcon(tool_icon("settings"))
-        pick_menu.setToolTip("Picking tools and horizon properties");pick_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup);pickbar.addWidget(pick_menu)
-        detail=QMenu("Picking tools",pick_menu)
-        for key in ("delete","rename","color","visibility","lock","pick_manual","pick_gap","pick_auto","pick_settings"):detail.addAction(self.actions[key])
+        pick_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup);pickbar.addWidget(pick_menu)
+        pick_menu.setToolTip("Picking Settings")
+        for key in ("delete","rename","color","visibility","lock","pick_gap","pick_auto","pick_settings"):detail.addAction(self.actions[key])
         pick_menu.setMenu(detail)
         bottom=panel.findChild(QWidget,"bottomNav").layout()
         self._action("reset_view","Reset view",self.plot.reset_view,view,bottom)
@@ -1021,7 +1026,7 @@ class MainWindow(QMainWindow):
         self.actions["measure_shadow"].setEnabled(metric and side and p.ping_depth is not None)
         self.actions["measure_clear"].setEnabled(p is not None)
         for key in ("brush","annotation_erase","poi","waypoint","capture"):self.actions[key].setEnabled(p is not None)
-        for key in ("save_picking","load_picking"):self.actions[key].setEnabled(active is not None and active.catalog is not None)
+        for key in ("save_picking","load_picking","export_picking"):self.actions[key].setEnabled(active is not None and active.catalog is not None)
         self.actions["export"].setEnabled(p is not None)
         project=self.session.project
         self.actions["settings"].setEnabled(project is not None and project.has_rsd)
@@ -1081,8 +1086,8 @@ class MainWindow(QMainWindow):
                     item.setData(Qt.ItemDataRole.UserRole,horizon.id)
                     item.setForeground(QColor(horizon.color))
                     self.horizons.addItem(item)
-                    self.horizon_selector.addItem(f"{horizon.label} | {horizon.name}{flags}",horizon.id)
-                    self.horizon_selector.setItemData(self.horizon_selector.count()-1,QColor(horizon.color),Qt.ItemDataRole.ForegroundRole)
+                    from .icons import horizon_icon
+                    self.horizon_selector.addItem(horizon_icon(horizon.color),item.text(),horizon.id)
                     self.horizon_selector.setItemData(self.horizon_selector.count()-1,item.text(),Qt.ItemDataRole.ToolTipRole)
                     if h is not None and horizon.id==h.id:
                         self.horizons.setCurrentItem(item)
@@ -1164,6 +1169,10 @@ class MainWindow(QMainWindow):
     def new_picking(self):
         self._command("add")
         if self._picking_context() is not None:self.plot.picking_tool.start("manual")
+
+    def export_picking(self):
+        from .qt_export import export_picking
+        export_picking(self)
 
     def save_picking(self):
         from echodzpro.picking.files import save_picking

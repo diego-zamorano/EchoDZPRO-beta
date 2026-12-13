@@ -130,7 +130,7 @@ class PickingTool:
         self.plot.measurement.clear()
         self.context=context; self.mode=mode
         self.plot.setFocus(); self.plot.setCursor(Qt.CursorShape.CrossCursor)
-        self.say({"manual":"Click anchors; Enter commits a smooth segment; Esc cancels.",
+        self.say({"manual":"Click anchors; Enter commits straight segments; Esc cancels.",
                   "gap":"Click a trace to erase its pick. Esc exits.",
                   "smart":"Select two or more anchors on the same reflector. Enter to continue. Esc cancels."}[mode])
 
@@ -228,7 +228,7 @@ class PickingTool:
             points=tuple(native_pick(p,*a) for a in self.anchors)
             self.markers.setData(*self._xy(points));self.markers.show()
             if self.mode=="manual":
-                self.pending=manual_segment(p,self.anchors)
+                self.pending=manual_segment(p,self.anchors,bottom=self.context[1]==1)
             elif str(p.modality)=="Seismics":
                 self.say("Enter previews the +/-5 ms band. Enter again accepts. Esc cancels.")
                 return
