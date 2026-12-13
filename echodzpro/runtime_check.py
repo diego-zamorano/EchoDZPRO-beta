@@ -61,3 +61,19 @@ def check_runtime():
     if not np.array_equal(result[:,0],[0.,0.,np.nan,0.,0.],equal_nan=True):
         raise RuntimeError("GPR missing-sample check failed")
     print("GPR MHz passband and Dewow OK")
+
+    from echodzpro.domain import Profile, SourceIdentity, Axis
+    from echodzpro.picking.catalog import PickingCatalog
+    from echodzpro.picking.unified import radar_smart
+    a = np.zeros((64,21),dtype=np.float32)
+    a[20,:] = -5
+    a[40,:] = 25
+    a[18:,10] = np.nan
+    p = Profile(source=SourceIdentity("a"*64,"gpr:txt"),modality="GPR",amplitudes=a,
+                record_ids=np.arange(1,22),amplitude_unit="count",
+                sample_axes=[Axis("two_way_time",np.arange(64)*12.5,"ns")])
+    c = PickingCatalog(p).edit(1,radar_smart(p,[(0,20),(20,20)]))
+    values = c.project(1)[0]
+    if c.unit != "ns" or not np.isnan(values[10]) or not np.allclose(np.delete(values,10),250):
+        raise RuntimeError("Radar picking failed")
+    print("Radar picking in ns OK")

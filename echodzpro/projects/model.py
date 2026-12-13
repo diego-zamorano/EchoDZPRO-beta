@@ -25,7 +25,7 @@ class Entry:
         if not isinstance(self.profile, Profile):
             raise TypeError("Expected Profile.")
         self.processing.validate_profile(self.profile)
-        if self.profile.modality in (Modality.SIDEVU, Modality.GPR):
+        if self.profile.modality is Modality.SIDEVU:
             if self.catalog is not None:
                 raise ValueError(f"{self.profile.modality} cannot contain picking.")
         elif not isinstance(self.catalog, PickingCatalog) or self.catalog.profile is not self.profile:
@@ -33,7 +33,7 @@ class Entry:
 
     @classmethod
     def create(cls, id, path, profile):
-        return cls(id, path, profile, None if profile.modality in (Modality.SIDEVU, Modality.GPR) else PickingCatalog(profile))
+        return cls(id, path, profile, None if profile.modality is Modality.SIDEVU else PickingCatalog(profile))
 
 
 class Project:

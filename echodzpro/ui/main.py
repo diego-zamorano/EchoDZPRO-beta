@@ -1100,6 +1100,22 @@ class MainWindow(QMainWindow):
 
     def pick_settings(self):
         from dataclasses import replace
+        if self.session.active is not None and str(self.session.active.profile.modality) == "GPR":
+            from .qt_filter_form import parameters
+            tool = self.plot.picking_tool
+            c = tool.radar_config
+            values = parameters(self,"Radar Smart Picking",[
+                ("Polarity",{s:s for s in ("Auto","Positive","Negative","Absolute")},c.polarity),
+                ("Search radius (samples)",c.radius_samples,1,512,int),
+                ("Relative contrast",c.contrast,0.,1.),
+                ("Smoothing (traces)",{str(i):i for i in range(3,102,2)},c.smooth_traces)],
+                "The search band follows the anchors. Picks use instrument time (ns).")
+            if values is not None:
+                mode,width,contrast,window=values
+                tool.clear()
+                tool.radar_config=replace(c,radius_samples=int(width),contrast=contrast,
+                                          polarity=mode,smooth_traces=window)
+            return
         if self.session.active is not None and str(self.session.active.profile.modality)=="Seismics":
             c=self.plot.picking_tool.seismic_config
             from .qt_filter_form import parameters
@@ -1179,7 +1195,9 @@ class MainWindow(QMainWindow):
         self.actions["measure_shadow"].setEnabled(metric and side and p.ping_depth is not None)
         self.actions["measure_clear"].setEnabled(p is not None)
         for key in ("brush","annotation_erase","poi","waypoint","capture"):self.actions[key].setEnabled(p is not None)
-        for key in ("save_picking","load_picking","export_picking"):self.actions[key].setEnabled(active is not None and active.catalog is not None)
+        for key in ("save_picking","load_picking","export_picking"):
+            self.actions[key].setEnabled(active is not None and active.catalog is not None
+                                         and not (key=="export_picking" and str(p.modality)=="GPR"))
         self.actions["export"].setEnabled(p is not None)
         project=self.session.project
         self.actions["settings"].setEnabled(project is not None and project.has_rsd)

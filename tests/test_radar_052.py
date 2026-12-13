@@ -119,8 +119,25 @@ def test_cipreses_stack(qtbot,monkeypatch,tmp_path):
     expected=stack.evaluate(profile.amplitudes,profile.valid_mask,fs=80e6,records=profile.record_ids)
     np.testing.assert_array_equal(result,expected[np.ix_(si,ti)])
     assert np.isnan(result[-1,1:]).all()
+    # Test tracking on the actual processed grid, without assuming a geological label.
+    from echodzpro.ui.radar_display import RadarDisplay
+    from echodzpro.picking.unified import radar_smart
+    tool = w.plot.picking_tool
+    tool.start("smart")
+    g = w.plot.display_geometry
+    anchors = [(j, int(np.argmax(abs(expected[40:180,j])))+40) for j in (50,75)]
+    for j,i in anchors:
+        tool.select(g.x.origin + j*g.x.step, i*12.5)
+    tool.accept()
+    assert tool.pending == radar_smart(profile,anchors,read_columns=lambda cols:expected[:,cols])
+    assert sum(pick is not None for _,pick in tool.pending) > 2
+    tool.accept()
+    values = w.session.active.catalog.project(1)[0]
+    w.plot.set_radar_display(RadarDisplay(30,.2,6))
+    np.testing.assert_array_equal(tool.curves[1].getData()[1],values)
     out=save_project(project,tmp_path/"radar.echo")
     restored=reopen_rsd(out,mixed=True).project.entries[0]
+    np.testing.assert_array_equal(restored.catalog.project(1)[0],values)
     assert restored.processing==stack and fingerprint(restored.profile)==original
     assert fingerprint(profile)==original
 

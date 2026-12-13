@@ -97,8 +97,10 @@ def dump_catalog(c):
                           for h in c.horizons])
 
 
-def load_catalog(profile, obj):
-    if profile.modality in (Modality.SIDEVU, Modality.GPR):
+def load_catalog(profile, obj, *, legacy_radar=False):
+    if legacy_radar and profile.modality is Modality.GPR and obj is None:
+        return PickingCatalog(profile)
+    if profile.modality is Modality.SIDEVU:
         if obj is not None:
             raise ProjectError(f"{profile.modality} cannot contain picking.")
         return None
@@ -113,7 +115,7 @@ def load_catalog(profile, obj):
         fields(row,"id","name","color","role","visible","locked","data_revision","picks")
         id = index(row["id"], "Horizon ID")
         role = Role(row["role"])
-        expected = Role.BATHYMETRY if id == 1 and profile.modality is not Modality.SEISMICS else Role.HORIZON
+        expected = Role.BATHYMETRY if id == 1 and profile.modality not in (Modality.SEISMICS, Modality.GPR) else Role.HORIZON
         if id <= last or role is not expected:
             raise ProjectError("Invalid horizon ID order or role.")
         last = id
@@ -141,7 +143,7 @@ def load_catalog(profile, obj):
         horizons.append(replace(temp.get(id), color=color, data_revision=data_revision))
     active, next_id = index(obj["active"]), index(obj["next_id"])
     ids = {h.id for h in horizons}
-    if active not in ids or next_id <= last or (profile.modality is not Modality.SEISMICS and 1 not in ids):
+    if active not in ids or next_id <= last or (profile.modality not in (Modality.SEISMICS, Modality.GPR) and 1 not in ids):
         raise ProjectError("Invalid catalog identifiers.")
     return base._copy(horizons=tuple(horizons), active_id=active, next_id=next_id, revision=revision)
 
@@ -290,7 +292,7 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
                 profile=replay(profile,row["cut"],reserve=reserve_cut,cache_directory=cache_directory,check=token.check)
             if fingerprint(profile) != row["fingerprint"]:
                 raise ProjectError("Reloaded profile differs from saved original.")
-            catalog = load_catalog(profile, row["catalog"])
+            catalog = load_catalog(profile, row["catalog"], legacy_radar=True)
             entries.append(Entry(row["id"], source, profile, catalog, Stack.load(row["processing"]) if obj["schema"]>=2 else Stack()))
         # Recheck after decoding to catch source changes during load.
         checked = {}

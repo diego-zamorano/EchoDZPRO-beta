@@ -1,3 +1,7 @@
+# EchoDZPRO v0.53 GPR picking
+
+Add manual and Smart Picking for GPR with an adjustable search radius in samples. Save horizons in instrument time (ns) in .echo and .epick. Keep GPR project loading from versions 0.50 through 0.52. Limit the GPR export menu to GPS products until radar interpretation exports are available.
+
 # EchoDZPRO v0.52 GPR processing
 
 Default to inverted grayscale with zero at mid-gray for GPR. Add 15 radar operations under Processing, GPR-specific bounds in ns and MHz, segmented NoData handling, cancellable layer evaluation, before/after comparison and project round trips. Keep original digital counts intact.

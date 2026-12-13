@@ -4,7 +4,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt,QThread,Signal
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QProgressBar,QPushButton
 from echodzpro.picking.rsd import detect_bottom,Detection
-from echodzpro.picking.unified import native_pick,manual_segment,smart_anchors,display_factor,SeismicDetection
+from echodzpro.picking.unified import native_pick,manual_segment,smart_anchors,display_factor,SeismicDetection,RadarDetection,radar_smart
 from echodzpro.picking.catalog import Provenance
 from echodzpro.readers.io import CancellationToken
 from .viewer import native_value
@@ -62,6 +62,7 @@ class PickingTool:
             self.bands.append(band)
         self.anchor_history = {"undo": [], "redo": []}
         self.history_changed = None
+        self.radar_config=RadarDetection()
         self.config=Detection(); self.seismic_config=SeismicDetection(polarity="Reflector",contrast=.30,corridor_ms=5.)
         self.read_context=None; self.commit=None; self.notice=None
         self.curves={}
@@ -195,8 +196,13 @@ class PickingTool:
         x,y=self._xy(self.pending)
         factor=display_factor(self.plot.profile,self.plot.display_geometry)
         time=axis(self.plot.profile)
-        top=np.maximum(min(time),np.asarray(y)*factor-5)/factor
-        bottom=np.minimum(max(time),np.asarray(y)*factor+5)/factor
+        radius = 5.
+        if str(self.plot.profile.modality) == "GPR":
+            radius = self.radar_config.radius_ns(self.plot.profile)
+            positions, samples = zip(*self.anchors)
+            y = np.interp(np.arange(positions[0],positions[-1]+1), positions, time[list(samples)]) / factor
+        top=np.maximum(min(time),np.asarray(y)*factor-radius)/factor
+        bottom=np.minimum(max(time),np.asarray(y)*factor+radius)/factor
         paths=[QPainterPath(),QPainterPath()]
         for j in range(1,len(x)):
             picks=[self.pending[k][1] for k in (j-1,j)]
@@ -229,6 +235,9 @@ class PickingTool:
             self.markers.setData(*self._xy(points));self.markers.show()
             if self.mode=="manual":
                 self.pending=manual_segment(p,self.anchors,bottom=self.context[1]==1)
+            elif str(p.modality)=="GPR":
+                self.say(f"Enter previews the +/-{self.radar_config.radius_ns(p):g} ns band. Enter again accepts.")
+                return
             elif str(p.modality)=="Seismics":
                 self.say("Enter previews the +/-5 ms band. Enter again accepts. Esc cancels.")
                 return
@@ -249,20 +258,28 @@ class PickingTool:
         if repeat:self.start(mode)
 
     def accept(self):
-        if self.mode=="smart" and str(self.plot.profile.modality)=="Seismics" and self.pending is None:
+        if self.mode=="smart" and str(self.plot.profile.modality) in ("Seismics","GPR") and self.pending is None:
             from echodzpro.picking.unified import reflector_segment
             if len(self.anchors)<2:
                 self.say("Select at least two anchors.")
                 return True
             try:
-                if self.seismic_config.polarity=="Reflector":
+                radar = str(self.plot.profile.modality) == "GPR"
+                if radar:
+                    from .viewer import sample_grid
+                    p = self.plot.profile
+                    def read(cols):
+                        return sample_grid(p,self.plot.display_geometry,np.arange(p.shape[0]),cols,
+                                           self.plot.processing,preview_cache=self.plot._preview_cache)
+                    self.pending=radar_smart(p,self.anchors,config=self.radar_config,read_columns=read)
+                elif self.seismic_config.polarity=="Reflector":
                     self.pending=reflector_segment(self.plot.profile,self.anchors,self.seismic_config,self.plot.processing)
                 else:
                     self.pending=smart_anchors(self.plot.profile,self.anchors,seismic_config=self.seismic_config)
                 self._band()
                 self.preview.setData(*self._xy(self.pending))
                 self.preview.show()
-                self.say("+/-5 ms preview. Orange indicates inferred intervals. Enter accepts. Esc cancels.")
+                self.say("Radar preview. Enter accepts. Esc cancels." if radar else "+/-5 ms preview. Orange indicates inferred intervals. Enter accepts. Esc cancels.")
             except (ValueError,TypeError,RuntimeError,IndexError) as exc:
                 self.pending=None
                 self.say(str(exc))

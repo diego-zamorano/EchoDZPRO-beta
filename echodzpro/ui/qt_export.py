@@ -59,7 +59,10 @@ def export_active(window):
         kinds.append("Filtered SEG-Y")
     kinds+=["GPS Shapefile bundle (ZIP)","GPS KMZ",*products]
     if p.modality==Modality.SIDEVU:kinds+=['SideVu plan PNG','SideVu plan GeoTIFF','SideVu plan KMZ']
-    kind,ok=QInputDialog.getItem(window,'Export seismic' if seismic else 'Export RSD','Product:',kinds,0,False)
+    if p.modality == Modality.GPR:
+        kinds = [kind for kind in kinds if kind.startswith("GPS ")]
+    title = "Export GPR" if p.modality == Modality.GPR else "Export seismic" if seismic else "Export RSD"
+    kind,ok=QInputDialog.getItem(window,title,'Product:',kinds,0,False)
     if not ok:return
     try:
         pal=window.plot._palette;levels=window.plot._levels;inverse=window.plot._palette_inverse

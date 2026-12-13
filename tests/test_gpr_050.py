@@ -93,7 +93,7 @@ def test_cipreses_window_and_project(tmp_path,qtbot,monkeypatch):
     window.open_rsd()
     profile = window.session.active.profile
     assert profile.modality == "GPR"
-    assert not window.session.capabilities.picking
+    assert window.session.capabilities.picking
     assert window.plot.profile is profile
     assert "ns" in window.plot.display_geometry.y.label
     assert not window.plot.grab().isNull()

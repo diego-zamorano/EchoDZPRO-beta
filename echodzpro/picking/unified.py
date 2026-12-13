@@ -6,7 +6,7 @@ from scipy.signal import savgol_filter
 from scipy.ndimage import median_filter
 from echodzpro.domain import Modality, AxisKind
 from echodzpro.domain.identity import index
-from .catalog import Pick, Provenance, _FACTORS
+from .catalog import Pick, Provenance, _FACTORS, pick_factor
 from . import rsd
 
 @dataclass(frozen=True, slots=True)
@@ -21,22 +21,45 @@ class SeismicDetection:
         if type(self.smooth_traces) is not int or self.smooth_traces not in range(3,102,2) or self.polarity not in ("Reflector","Auto","Positive","Negative","Absolute"):
             raise ValueError("Invalid seismic smoothing or polarity.")
 
+@dataclass(frozen=True, slots=True)
+class RadarDetection:
+    radius_samples: int = 8
+    contrast: float = .25
+    smooth_traces: int = 11
+    polarity: str = "Auto"
+
+    def __post_init__(self):
+        if type(self.radius_samples) is not int or not 1 <= self.radius_samples <= 512:
+            raise ValueError("Invalid radar search radius.")
+        if self.polarity not in ("Auto", "Positive", "Negative", "Absolute"):
+            raise ValueError("Invalid radar polarity.")
+        if not 0 <= self.contrast <= 1 or type(self.smooth_traces) is not int or self.smooth_traces not in range(3,102,2):
+            raise ValueError("Invalid radar contrast or smoothing.")
+
+    def radius_ns(self, p):
+        delta = np.diff(axis(p))
+        if not len(delta) or delta[0] <= 0 or not np.allclose(delta, delta[0], atol=0):
+            raise ValueError("Radar tracking requires uniform increasing time.")
+        return float(delta[0]) * self.radius_samples
+
+
 def display_factor(p,g):
     """Canonical pick units per displayed coordinate; reject index fallback."""
     if g is None or g.side or p.modality is Modality.SIDEVU:return None
     label=g.y.label
-    if p.modality is Modality.SEISMICS:
+    if p.modality in (Modality.SEISMICS, Modality.GPR):
         if not label.startswith("TWT ("):return None
     elif not label.startswith(("Acoustic range (","Depth (")):return None
-    return _FACTORS.get(label.rsplit("(",1)[-1].rstrip(")"))
+    unit = label.rsplit("(",1)[-1].rstrip(")")
+    return pick_factor(p, unit) if unit in _FACTORS else None
 
 def axis(p):
     a=next((a for a in p.sample_axes if a.kind is AxisKind.TWO_WAY_TIME),None)
-    if p.modality is not Modality.SEISMICS or a is None:raise ValueError("A calibrated vertical TWT axis is required.")
-    return a.values.astype(float)*_FACTORS[a.unit]
+    if p.modality not in (Modality.SEISMICS, Modality.GPR) or a is None:raise ValueError("A calibrated vertical TWT axis is required.")
+    return a.values.astype(float)*pick_factor(p, a.unit)
 
 def native_pick(p,j,i):
-    if p.modality is not Modality.SEISMICS:return rsd.native_pick(p,j,i)
+    if p.modality not in (Modality.SEISMICS, Modality.GPR):return rsd.native_pick(p,j,i)
     j,i=index(j,"Trace position"),index(i,"Sample position")
     d=axis(p)
     if j>=p.shape[1] or i>=len(d) or not p.valid_mask[i,j] or not np.isfinite(d[i]) or d[i]<0:
@@ -64,7 +87,7 @@ def _supported(d,mask,j,v):
     return bool(0<k<len(d) and mask[k-1,j] and mask[k,j])
 
 def manual_segment(p,anchors,*,bottom=False,max_traces=4000,max_cells=16_000_000):
-    if p.modality is not Modality.SEISMICS:
+    if p.modality not in (Modality.SEISMICS, Modality.GPR):
         return rsd.manual_segment(p,anchors,bottom=bottom,max_traces=min(max_traces,2000),max_cells=min(max_cells,4_000_000))
     js,points=_anchors(p,anchors,max_traces,max_cells)
     if len(js)==1:return ((p.key_at(js[0]),points[js[0]][1]),)
@@ -75,6 +98,18 @@ def manual_segment(p,anchors,*,bottom=False,max_traces=4000,max_cells=16_000_000
                  for j,v in zip(cols,guide))
 
 def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cells=16_000_000):
+    if p.modality is not Modality.SEISMICS:
+        raise ValueError("Seismic tracking requires a seismic profile.")
+    return _waveform_smart(p, anchors, config, config.corridor_ms, max_traces, max_cells)
+
+
+def radar_smart(p, anchors, *, config=RadarDetection(), read_columns=None):
+    if p.modality is not Modality.GPR:
+        raise ValueError("Radar tracking requires a radar profile.")
+    return _waveform_smart(p, anchors, config, config.radius_ns(p), 4000, 16_000_000, read_columns)
+
+
+def _waveform_smart(p, anchors, config, radius, max_traces, max_cells, read_columns=None):
     """Anchor-constrained sparse Viterbi on native signed wavelet extrema.
 
     Contrast is measured relative to the local median and anchor strength.
@@ -88,9 +123,13 @@ def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cell
     if len(d)<3 or not np.isfinite(d).all() or not (np.all(np.diff(d)>0) or np.all(np.diff(d)<0)):
         raise ValueError("Smart Picking requires a complete monotonic TWT axis.")
     step=float(np.median(abs(np.diff(d))))
-    radius=config.corridor_ms
+    block = None
+    if read_columns is not None:
+        block = read_columns(np.arange(js[0],js[-1]+1))
+        if block.shape != (p.shape[0], js[-1]-js[0]+1):
+            raise ValueError("Processing changed the radar sample grid.")
     def band(j,center):
-        a=p.amplitudes[:,j].astype(float)
+        a=(p.amplitudes[:,j] if block is None else block[:,j-js[0]]).astype(float)
         good=mask[:,j]&np.isfinite(a)
         b=good&(abs(d-center)<=radius)
         if b.sum()<3:return a,good,b,0.,0.
@@ -128,7 +167,11 @@ def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cell
     # Gap-separated runs, each containing fixed anchor candidates when present.
     # Transitions penalize changes in deviation from the anchor guide.
     scale=max(step,radius/8)
-    for run in np.split(valid,np.flatnonzero(np.diff(valid)>1)+1):
+    breaks = np.diff(valid)>1
+    if p.modality is Modality.GPR:
+        breaks |= np.diff(p.record_ids[cols[valid]]) != 1
+    runs = np.split(valid, np.flatnonzero(breaks)+1)
+    for run in runs:
         if not len(run):continue
         score=scores[run[0]].copy();back=[]
         for prev,cur in zip(run[:-1],run[1:]):
@@ -141,7 +184,7 @@ def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cell
             i=run[t];raw[i]=d[candidates[i][k]]
             if t:k=int(back[t-1][k])
     out=raw.copy()
-    for run in np.split(valid,np.flatnonzero(np.diff(valid)>1)+1):
+    for run in runs:
         win=min(config.smooth_traces,2*((len(run)-1)//2)+1)
         if win<5:continue
         sm=savgol_filter(median_filter(raw[run],size=5,mode="nearest"),win,2)
@@ -150,17 +193,19 @@ def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cell
             if j in points:continue
             lo=max(raw[i]-2*step,guide[i]-radius);hi=min(raw[i]+2*step,guide[i]+radius)
             v=float(np.clip(sm[q],lo,hi))
-            if _supported(d,mask,j,v):out[i]=v
+            if _supported(d,mask,j,v) and (block is None or _supported(d,np.isfinite(block[:,i:i+1]),0,v)):
+                out[i]=v
     return tuple((p.key_at(int(j)),points[j][1] if j in points else
                   Pick(float(v),Provenance.SMART) if np.isfinite(v) else None)
                  for j,v in zip(cols,out))
 
 def smart_anchors(p,anchors,*,sonar_config=rsd.Detection(),seismic_config=SeismicDetection()):
     if p.modality is Modality.SEISMICS:return seismic_smart(p,anchors,config=seismic_config)
+    if p.modality is Modality.GPR:return radar_smart(p,anchors)
     return rsd.smart_anchors(p,anchors,config=sonar_config)
 
 def apply_updates(catalog,horizon,updates):
-    if catalog.profile.modality is Modality.SEISMICS:return catalog.edit(horizon,updates)
+    if catalog.profile.modality in (Modality.SEISMICS, Modality.GPR):return catalog.edit(horizon,updates)
     return rsd.apply_updates(catalog,horizon,updates)
 
 

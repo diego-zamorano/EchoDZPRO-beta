@@ -10,6 +10,12 @@ from echodzpro.domain import Profile, Modality, AxisKind, TraceKey
 from echodzpro.domain.identity import index, text
 
 
+def pick_factor(profile, unit):
+    if profile.modality is Modality.GPR:
+        return {"s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1.}[unit]
+    return _FACTORS[unit]
+
+
 class PickingDisabled(ValueError):
     pass
 
@@ -95,7 +101,7 @@ def _new_horizon(id, name, role):
 class PickingCatalog:
     """Catalog bound to one original Profile; edits return a new snapshot.
 
-    Canonical coordinates: TWT ms for seismic; depth m for RSD. Uncertainty
+    Canonical coordinates: instrument time ns for GPR; TWT ms for seismic; depth m for RSD. Uncertainty
     uses the same units. None erases a point; absent points project as NaN.
     """
     profile: Profile
@@ -113,16 +119,16 @@ class PickingCatalog:
     def __init__(self, profile):
         if not isinstance(profile, Profile):
             raise TypeError("Expected Profile.")
-        if profile.modality in (Modality.SIDEVU, Modality.GPR):
+        if profile.modality is Modality.SIDEVU:
             raise PickingDisabled(f"Picking is disabled in {profile.modality}.")
-        seismic = profile.modality is Modality.SEISMICS
-        kind = AxisKind.TWO_WAY_TIME if seismic else AxisKind.DEPTH
+        timed = profile.modality in (Modality.SEISMICS, Modality.GPR)
+        kind = AxisKind.TWO_WAY_TIME if timed else AxisKind.DEPTH
         axes = [a for a in profile.sample_axes if a.kind is kind]
         if not axes and profile.ping_depth is None:
             raise ValueError(f"Picking requires an explicit {kind.value} axis.")
         axis = axes[0] if axes else None
         with np.errstate(over="ignore", invalid="ignore"):
-            vals = axis.values.astype(np.float64) * _FACTORS[axis.unit] if axis is not None else np.array([0.])
+            vals = axis.values.astype(np.float64) * pick_factor(profile, axis.unit) if axis is not None else np.array([0.])
         if np.isinf(vals).any():
             raise ValueError("Picking axis conversion overflow.")
         ix = np.flatnonzero(np.isfinite(vals))
@@ -133,9 +139,9 @@ class PickingCatalog:
             ix, known = ix[::-1], known[::-1]
         if np.any(known[1:] <= known[:-1]):
             raise ValueError("Picking axis loses precision during conversion.")
-        role = Role.HORIZON if seismic else Role.BATHYMETRY
-        for name, value in dict(profile=profile, horizons=(_new_horizon(1, "Horizon 1" if seismic else "Bottom", role),),
-                                active_id=1, next_id=2, revision=0, unit="ms" if seismic else "m",
+        role = Role.HORIZON if timed else Role.BATHYMETRY
+        for name, value in dict(profile=profile, horizons=(_new_horizon(1, "Horizon 1" if timed else "Bottom", role),),
+                                active_id=1, next_id=2, revision=0, unit="ns" if profile.modality is Modality.GPR else "ms" if timed else "m",
                                 _axis_kind=kind, _axis_reference=axis.reference if axis is not None else "per-ping acoustic range",
                                 _axis=tuple(vals), _known=tuple(known), _indices=tuple(map(int,ix))).items():
             object.__setattr__(self, name, value)
@@ -275,7 +281,7 @@ class PickingCatalog:
             if not axes or axes[0].reference != self._axis_reference:
                 raise ValueError("Incompatible picking axis.")
             with np.errstate(over="ignore", invalid="ignore"):
-                vals = axes[0].values.astype(np.float64)*_FACTORS[axes[0].unit]
+                vals = axes[0].values.astype(np.float64)*pick_factor(profile, axes[0].unit)
             if not np.array_equal(vals, self._axis, equal_nan=True):
                 raise ValueError("Incompatible sample geometry.")
         n = profile.shape[1]
