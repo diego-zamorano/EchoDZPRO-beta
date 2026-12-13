@@ -147,7 +147,7 @@ def project_tracks(entries, active, project, cache=None, txt_wgs84=()):
     if active is None:return (),False
     # Show the complete native TXT group even with mixed remembered settings.
     # No unconfirmed station is projected or used to fetch tiles.
-    if native_txt(active.profile):
+    if native_txt(active.profile) and map_crs(active.profile) is None:
         group = [e for e in entries if native_txt(e.profile)]
         if any(map_crs(e.profile) is None and get(e)[0] is not None for e in group):
             return tuple((e.id,t) for e in group if (t:=get(e)[0]) is not None),False

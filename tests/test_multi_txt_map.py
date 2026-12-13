@@ -39,8 +39,12 @@ def test_four_txt_tracks(qtbot,tmp_path,monkeypatch,known):
                 assert lo<=np.nanmin(arr)<=np.nanmax(arr)<=hi
         assert w.session.active.id==project.entries[0].id
         assert all(e.profile.coordinates.crs is None for e in project.entries)
-    verify(m)
-    assert m.projected==(known==4)
+    if known==1:
+        assert len(m._tracks)==1
+    else:
+        verify(m)
+    assert m.projected==bool(known)
+    assert m.tiles.enabled==bool(known)
     assert m.txt_button.isChecked()==(known==4)
     if known<4:m.txt_button.click()
     qtbot.wait(80)

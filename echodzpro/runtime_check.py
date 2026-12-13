@@ -51,3 +51,13 @@ def check_runtime():
         if not np.array_equal(depths, [3, np.nan, np.nan], equal_nan=True):
             raise RuntimeError("Bathymetry coverage check failed")
     print("Filter preset and bathymetry OK")
+    from echodzpro import radar_filters as radar
+    traces = np.sin(2*np.pi*np.arange(4096)[:,None]*np.array([1.,10.,30.])/80)
+    result = radar.apply(radar.BAND,(3,20,1),80e6,traces)
+    if not np.allclose(result[512:-512],traces[512:-512]*[0,1,0],atol=.005):
+        raise RuntimeError("GPR passband failed")
+    raw = np.array([2.,2.,np.nan,-3.,-3.])[:,None]
+    result = radar.apply(radar.DEWOW,(200,),80e6,raw)
+    if not np.array_equal(result[:,0],[0.,0.,np.nan,0.,0.],equal_nan=True):
+        raise RuntimeError("GPR missing-sample check failed")
+    print("GPR MHz passband and Dewow OK")

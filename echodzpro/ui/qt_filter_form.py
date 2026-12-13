@@ -33,6 +33,8 @@ def parameters(parent,title,fields,note="",validate=None,on_apply=None):
             box.setCurrentIndex(max(0,box.findData(bounds[0])))
             readers.append(box.currentData)
         else:
+            if label=="Order (1-8)":
+                initial,bounds=int(initial),(1,8,int)
             if label=="Order (1-12)":
                 initial,bounds=int(initial),(1,12,int)
             if len(bounds)==3:

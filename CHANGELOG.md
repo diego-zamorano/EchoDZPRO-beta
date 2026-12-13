@@ -1,3 +1,9 @@
+# EchoDZPRO v0.52 GPR processing
+
+Default to inverted grayscale with zero at mid-gray for GPR. Add 15 radar operations under Processing, GPR-specific bounds in ns and MHz, segmented NoData handling, cancellable layer evaluation, before/after comparison and project round trips. Keep original digital counts intact.
+
+Keep the current profile overview during rapid zoom-out and overlapping map tiles during replacement. Use Esri by default for the active mapped track, including mixed TXT sessions.
+
 # EchoDZPRO v0.51 GPR navigation and display
 
 Separate instrument time, corrected TWT and optional depth in metres. Set time zero, velocity and antenna separation per GPR profile for the current session. Show embedded GPS distance or trace position. Keep native data, trace spacing and viewport unchanged.

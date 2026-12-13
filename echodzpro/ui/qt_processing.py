@@ -2,10 +2,12 @@
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import QHBoxLayout, QToolButton, QMenu, QInputDialog, QListWidgetItem, QWidget, QLabel, QSizePolicy
 from echodzpro.processing import Operation, PARAMS
+from echodzpro import radar_filters as radar
 from echodzpro.horizon_layers import Frozen, MUTES
 from echodzpro.trace_qc import Selection, QC
 from echodzpro import filters1d, gains, spatial, migration
 from echodzpro.domain import Modality
+from echodzpro.readers.io import Cancelled
 from .icons import tool_icon
 from .qt_filter_form import parameters
 
@@ -44,20 +46,30 @@ class ProcessingPanel:
         for method in QC:
             self.qc_menu.addAction(method+"...", lambda checked=False,m=method:self.exclude(m))
         self.migration_menu = menu.addMenu("Time migration")
+        self.radar_actions = []
+        self.seismic_actions = list(self.qc_menu.actions())
         for op in Operation:
+            if op in radar.PARAMS:
+                target = (self.gain_menu if op in radar.GAINS else self.qc_menu if op in radar.QC
+                          else self.spatial_menu if op in radar.GRID else self.filter_menu)
+                action = target.addAction(str(op),lambda checked=False,o=op:self.add(o))
+                self.radar_actions.append(action)
+                continue
             if op in migration.PARAMS:
                 self.migration_menu.addAction(str(op)+"...",lambda checked=False,o=op:self.add(o))
                 continue
             if op in spatial.PARAMS:
                 target = self.qc_menu if op in spatial.DROPOUT else self.spatial_menu
-                target.addAction(str(op),lambda checked=False,o=op:self.add(o))
+                self.seismic_actions.append(target.addAction(str(op),lambda checked=False,o=op:self.add(o)))
                 continue
             if op is Operation.EXCLUDE:continue
             if op in MUTES:
                 self.horizon_menu.addAction(str(op)+"...", lambda checked=False,o=op:self.add(o))
                 continue
             target=self.filter_menu if op in filters1d.PARAMS else self.gain_menu if op in gains.PARAMS else menu
-            target.addAction("Gain (scalar)" if op is Operation.GAIN else str(op),lambda checked=False,o=op:self.add(o))
+            action = target.addAction("Gain (scalar)" if op is Operation.GAIN else str(op),lambda checked=False,o=op:self.add(o))
+            if op in PARAMS or op is Operation.GAIN:
+                self.seismic_actions.append(action)
         menu.addSeparator()
         self.paste_action=menu.addAction("Paste filters from...",self.paste_filters)
         self.save_preset = menu.addAction("Save filter preset...",lambda: self.preset(True))
@@ -133,6 +145,12 @@ class ProcessingPanel:
         if isinstance(value,Frozen):
             ids = ", ".join(f"P{i}" for i in value.ids)
             return f"{layer.operation} {ids} (frozen, taper {value.taper:g} ms, width {value.width:g} ms)"
+        if layer.operation in radar.PARAMS:
+            units = ("MHz","MHz","MHz") if layer.operation==radar.BAND else tuple(
+                "ns" if "(ns)" in label else "MHz" if "(MHz)" in label else "%" if "%" in label else ""
+                for label in radar.PARAMS[layer.operation])
+            details = ", ".join(f"{x:g} {unit}".strip() for x,unit in zip(value,units))
+            return f"{layer.operation} {details}".strip()
         detail=", ".join(f"{x:g}" for x in value) if isinstance(value,tuple) else f"{value:g}"
         return f"{layer.operation} {detail}".strip()
 
@@ -181,16 +199,21 @@ class ProcessingPanel:
         self.buttons["add"].setEnabled(h is not None)
         p=self.profile()
         seismic=p is not None and p.modality is Modality.SEISMICS
-        self.filter_menu.setEnabled(seismic)
-        self.gain_menu.setEnabled(seismic)
+        ground = p is not None and p.modality is Modality.GPR
+        for action in self.radar_actions:
+            action.setVisible(ground)
+        for action in self.seismic_actions:
+            action.setVisible(not ground)
+        self.filter_menu.setEnabled(seismic or ground)
+        self.gain_menu.setEnabled(seismic or ground)
         self.horizon_menu.setEnabled(seismic)
-        self.qc_menu.setEnabled(seismic)
-        self.spatial_menu.setEnabled(seismic)
+        self.qc_menu.setEnabled(seismic or ground)
+        self.spatial_menu.setEnabled(seismic or ground)
         self.migration_menu.setEnabled(seismic)
         self.paste_action.setEnabled(seismic and bool(self.paste_sources()))
         self.save_preset.setEnabled(seismic and bool(h.current.layers))
         self.load_preset.setEnabled(seismic)
-        self.compare_action.setEnabled(seismic and any(l.visible for l in h.current.layers))
+        self.compare_action.setEnabled((seismic or ground) and any(l.visible for l in h.current.layers))
         for key in ("rename","delete"): self.buttons[key].setEnabled(l is not None and not l.locked)
 
     def preset(self, saving):
@@ -278,9 +301,21 @@ class ProcessingPanel:
         if h is None:return
         try:
             before=h.current
+            profile = self.profile()
             def checked(s):
                 result=op(s)
-                result.validate_profile(self.profile())
+                result.validate_profile(profile)
+                if profile.modality is Modality.GPR and any(l.visible for l in result.layers):
+                    from .qt_gpr import compute_radar
+                    output = compute_radar(self.window,profile,result)
+                    if self.profile() is not profile or self.history() is not h:
+                        raise ValueError("Profile changed. Reopen the filter.")
+                    cache = self.window.plot._preview_cache
+                    if output.nbytes <= cache.max_bytes:
+                        cache.bind(profile,result)
+                        output.setflags(write=False)
+                        cache.radar_result = output
+                        cache.used = output.nbytes
                 return result
             after=h.apply(checked)
             if after is not before:
@@ -288,7 +323,9 @@ class ProcessingPanel:
                 self.window._dirty=True
                 self.window.refresh()
                 return True
-        except (ValueError,TypeError,KeyError,RuntimeError) as exc:
+        except Cancelled:
+            self.window.statusBar().showMessage("Radar processing cancelled. Layers unchanged.",10000)
+        except (ValueError,TypeError,KeyError,RuntimeError,MemoryError,ArithmeticError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
 
     def _publisher(self,op,previous):
@@ -321,7 +358,7 @@ class ProcessingPanel:
             return configure(self,op,previous)
         try:
             p=self.profile();fs=filters1d.sample_rate(p)
-            module=spatial if op in spatial.PARAMS else gains if op in gains.PARAMS else filters1d
+            module=radar if op in radar.PARAMS else spatial if op in spatial.PARAMS else gains if op in gains.PARAMS else filters1d
             initial=self.parameter_memory.get(op,module.defaults(op,fs,p.shape[0])) if previous is None else previous
             if previous is None:
                 try:module.validate(op,initial,fs,p.shape[0])
@@ -330,7 +367,8 @@ class ProcessingPanel:
             lo,hi=gains.BOUNDS[op] if op in gains.PARAMS else ((0.,)*len(initial),(1e12,)*len(initial))
             publish=self._publisher(op,previous)
             return parameters(self.window,op,list(zip(PARAMS[op],initial,lo,hi)),
-                              f"Sample rate {fs:g} Hz   |   Nyquist {fs/2:g} Hz",
+                              (f"Interval {1e9/fs:g} ns   |   Nyquist {fs/2e6:g} MHz" if op in radar.PARAMS
+                               else f"Sample rate {fs:g} Hz   |   Nyquist {fs/2:g} Hz"),
                               lambda values:module.validate(op,values,fs,p.shape[0]),on_apply=publish)
         except (ValueError,TypeError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
@@ -453,7 +491,7 @@ class ProcessingPanel:
     def edit(self):
         l=self.selected()
         if l is None or l.locked:return
-        if l.operation in spatial.PARAMS and not spatial.PARAMS[l.operation]:return
+        if l.operation in PARAMS and not PARAMS[l.operation]:return
         if l.operation is Operation.EXCLUDE:
             self.window.statusBar().showMessage("Frozen QC selection. Remove and select again to change IDs.",10000)
             return

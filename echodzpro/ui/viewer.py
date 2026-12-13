@@ -134,7 +134,7 @@ class TracePreviewCache:
 
     def clear(self):
         self.traces.clear()
-        self.profile=self.stack=self.distance=None
+        self.profile=self.stack=self.distance=self.radar_result=None
         self.used=0
 
     def bind(self, profile, stack):
@@ -186,6 +186,24 @@ def sample_grid(profile,g,si,ti,processing=None,*,preview_cache=None):
     metric_ping=profile.ping_depth is not None and sa.label==("Slant range (m)" if g.side else "Acoustic range (m)")
     if not metric_ping and processing is not None:
         native_si=profile.shape[0]-1-si if g.port else si
+        if profile.modality is Modality.GPR and preview_cache is not None:
+            preview_cache.bind(profile,processing)
+            if preview_cache.radar_result is not None:
+                return preview_cache.radar_result[np.ix_(native_si,ti)]
+        if processing.radar_grid:
+            from echodzpro.filters1d import sample_rate
+            result = None
+            if preview_cache is not None:
+                preview_cache.bind(profile,processing)
+                result = preview_cache.radar_result
+            if result is None:
+                result = processing.evaluate(profile.amplitudes,profile.valid_mask,
+                                             fs=sample_rate(profile),records=profile.record_ids)
+                if preview_cache is not None and result.nbytes<=preview_cache.max_bytes:
+                    result.setflags(write=False)
+                    preview_cache.radar_result = result
+                    preview_cache.used = result.nbytes
+            return result[np.ix_(native_si,ti)]
         if processing.spatial_grid:
             from echodzpro.spatial import grid
             return grid(processing,profile,native_si,ti)

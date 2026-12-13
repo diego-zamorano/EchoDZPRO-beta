@@ -37,7 +37,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_version(self):
         result = subprocess.run([sys.executable, str(ROOT/"EchoDZPRO.py"), "--version"], capture_output=True, text=True)
-        self.assertEqual(result.stdout.strip(), "EchoDZPRO 0.51")
+        self.assertEqual(result.stdout.strip(), "EchoDZPRO 0.52")
 
     def test_reject_wrong_reference(self):
         with self.assertRaisesRegex(ValueError, "differs"):

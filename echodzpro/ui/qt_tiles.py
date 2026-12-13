@@ -51,6 +51,7 @@ class TileLayer(QObject):
         self.failed.clear()
 
     def start(self,provider="satellite"):
+        if self.provider != provider:self.stop()
         self.provider=provider
         self.enabled=True
         self.schedule()
@@ -61,8 +62,8 @@ class TileLayer(QObject):
         keys=set(visible_tiles(self.plot.getViewBox().viewRange(),rect.width(),rect.height()))
         self.wanted=keys
         self.unavailable.emit(bool(keys & self.failed))
-        for k in set(self.items)-keys:self.plot.removeItem(self.items.pop(k))
-        for k in set(self.pending)-keys:self.pending[k].abort()
+        self._retain_coverage()
+        for k in set(self.pending)-keys:self.pending.pop(k).abort()
         for k in sorted(keys):
             if k in self.items or k in self.pending or k in self.failed:continue
             key=(self.provider,k)
@@ -81,7 +82,8 @@ class TileLayer(QObject):
 
     def finished(self,k,reply,generation):
         try:
-            if self.pending.get(k) is reply:self.pending.pop(k,None)
+            if self.pending.get(k) is not reply:return
+            self.pending.pop(k)
             if generation!=self.generation or not self.enabled or k not in self.wanted:return
             if reply.error()!=QNetworkReply.NetworkError.NoError:
                 self.failed.add(k)
@@ -109,3 +111,19 @@ class TileLayer(QObject):
         item.setZValue(-100)
         self.plot.addItem(item,ignoreBounds=True)
         self.items[k]=item
+        if self.wanted and self.wanted <= self.items.keys():
+            self._retain_coverage()
+
+    def _retain_coverage(self):
+        # Keep overlapping tiles behind missing replacements, bounded during fast zoom.
+        missing = [QRectF(*tile_rect(*k)).normalized() for k in self.wanted - self.items.keys()]
+        retained = 0
+        for key in reversed(tuple(self.items)):
+            item = self.items[key]
+            if key in self.wanted:
+                item.setZValue(-100)
+            elif retained < 32 and any(QRectF(*tile_rect(*key)).normalized().intersects(r) for r in missing):
+                item.setZValue(-101)
+                retained += 1
+            else:
+                self.plot.removeItem(self.items.pop(key))

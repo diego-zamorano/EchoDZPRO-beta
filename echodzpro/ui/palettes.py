@@ -19,6 +19,7 @@ _COLORS={
  "Seismic":((18,42,117),(76,142,217),(245,245,245),(218,99,72),(112,13,26)),
 }
 RSD_DEFAULT = "Thermal"
+RADAR_DEFAULT = "Grayscale"
 SEISMIC_DEFAULT = "SonarDZPRO Seismic"
 
 

@@ -51,7 +51,7 @@ class ProfilePlot(pg.PlotWidget):
         self.frame=None
         self._timer=QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.setInterval(35)
+        self._timer.setInterval(24)
         self._timer.timeout.connect(self._render)
         self.getViewBox().sigRangeChanged.connect(self._schedule)
         self._base_notice=""
@@ -162,7 +162,18 @@ class ProfilePlot(pg.PlotWidget):
 
     def _schedule(self,*args):
         if not self._busy and self.profile is not None:
-            self._timer.start()
+            # Keep valid coverage while the next cropped detail is pending.
+            bounds = self.getViewBox().viewRect()
+            if self.frame is None or not QRectF(*self.frame.rect).normalized().contains(bounds):
+                if self._overview is None:
+                    self._overview = (self.pair.frame(processing=self.processing) if self.pair is not None
+                                      else render_frame(self.profile, self.display_geometry,
+                                                        processing=self.processing, preview_cache=self._preview_cache))
+                if self.frame is not self._overview and self._overview is not None:
+                    self.frame = self._overview
+                    self._paint(self.frame)
+            if not self._timer.isActive():
+                self._timer.start()
 
     def _render(self):
         if self.profile is None or self._busy:
@@ -202,7 +213,14 @@ class ProfilePlot(pg.PlotWidget):
         from .palettes import adjusted_levels
         if self._level_sample is None:return
         seis=self.profile.modality is Modality.SEISMICS
-        self._base_levels=seismic_levels(self._level_sample,self.seismic_display) if seis else levels(self._level_sample)
+        if self.profile is not None and self.profile.modality is Modality.GPR:
+            values = self._level_sample[np.isfinite(self._level_sample)]
+            limit = float(np.percentile(np.abs(values),99)) if values.size else 0.
+            if limit == 0 and values.size:
+                limit = float(np.max(np.abs(values)))
+            self._base_levels = (-limit,limit) if limit else (-1.,1.)
+        else:
+            self._base_levels=seismic_levels(self._level_sample,self.seismic_display) if seis else levels(self._level_sample)
         self._levels=adjusted_levels(self._base_levels,0. if seis and self.seismic_display.symmetric else self._brightness,self._contrast)
 
     def set_radar_display(self,settings):
@@ -308,9 +326,10 @@ class ProfilePlot(pg.PlotWidget):
             self._auto_contrast_sample=None
             self._distance_note=""
             if p is not None:
-                from .palettes import SEISMIC_DEFAULT,RSD_DEFAULT
-                default=SEISMIC_DEFAULT if p.modality in (Modality.SEISMICS, Modality.GPR) else RSD_DEFAULT
-                name,inv,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample=self._display_states.get((p.source,pair is not None),(default,False,0.,1.,SeismicDisplay(),None))
+                from .palettes import SEISMIC_DEFAULT,RSD_DEFAULT,RADAR_DEFAULT
+                radar = p.modality is Modality.GPR
+                default=RADAR_DEFAULT if radar else SEISMIC_DEFAULT if p.modality is Modality.SEISMICS else RSD_DEFAULT
+                name,inv,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample=self._display_states.get((p.source,pair is not None),(default,radar,0.,1.,SeismicDisplay(),None))
                 self.set_palette(name,inv)
                 if p.modality in (Modality.SEISMICS,Modality.GPR):
                     self._distance,self._distance_note=cumulative_distance(p)
@@ -350,6 +369,7 @@ class ProfilePlot(pg.PlotWidget):
             self._level_sample=original.data if self._auto_contrast_sample is None else self._auto_contrast_sample
             self._recalculate_levels()
             initial=pair.frame(processing=processing) if pair is not None else (original if not self.processing or not self.processing.layers else render_frame(p,g,processing=self.processing,preview_cache=self._preview_cache))
+            self._overview = initial
             self._paint(initial)
             (xl,xh),(yl,yh)=g.bounds
             vb=self.getViewBox()
@@ -376,6 +396,7 @@ class ProfilePlot(pg.PlotWidget):
     def set_processing(self,processing):
         if self.processing != processing:
             self._preview_cache.clear()
+        self._overview = None
         self.processing=processing
         if self.profile is not None:
             self._render()

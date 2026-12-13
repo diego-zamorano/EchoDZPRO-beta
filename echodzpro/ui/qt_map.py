@@ -155,9 +155,9 @@ class TrackMap(pg.PlotWidget):
     def update_attribution(self):
         if self.attribution is not None:
             self.attribution.setText(BASEMAP_CREDITS[self.provider] if self.provider=="street" else "")
-            self.attribution.setVisible(self.projected and self.basemap and self.provider=="street")
+            self.attribution.setVisible(self.active_track is not None and self.projected and self.basemap and self.provider=="street")
         if self.credit_button is not None:
-            self.credit_button.setVisible(self.projected and self.basemap and self.provider=="satellite")
+            self.credit_button.setVisible(self.active_track is not None and self.projected and self.basemap and self.provider=="satellite")
 
     def contextMenuEvent(self,event):
         self._provider_menu(event.globalPos())
@@ -271,11 +271,11 @@ class TrackMap(pg.PlotWidget):
         self.getAxis("left").showLabel(False)
         if self.active_track is not None:
             t=self.active_track
-            self.setToolTip(f"Drag the red rectangle to move along the profile. | {t.x_label} | {t.y_label} | {t.reference} | {len(self._tracks)} compatible channel(s)" + (" | Active profile has no mapped GPS" if self.active_track is None else ""))
+            self.setToolTip(f"Drag the red rectangle to move along the profile. | {t.x_label} | {t.y_label} | {t.reference} | {len(self._tracks)} compatible channel(s)" + (" | Confirm WGS 84 to include remaining TXT tracks" if self.projected and native_txt(active.profile) and not self.txt_button.isChecked() else ""))
             self.autoRange()
         else:self.setToolTip("No valid native coordinates")
         self.update_viewport(force=True)
-        if self.projected and self.basemap:self.tiles.start(self.provider)
+        if self.active_track is not None and self.projected and self.basemap:self.tiles.start(self.provider)
         self.update_attribution()
         self.refresh_marks()
 

@@ -7,13 +7,28 @@ from enum import StrEnum
 from numbers import Real
 import math
 import numpy as np
-from . import filters1d, gains, spatial, migration
+from . import filters1d, gains, spatial, migration, radar_filters
 from .horizon_layers import Frozen, MUTES
 from .trace_qc import Selection
 
-PARAMS = {**filters1d.PARAMS, **gains.PARAMS, **spatial.PARAMS, **migration.PARAMS}
+PARAMS = {**radar_filters.PARAMS, **filters1d.PARAMS, **gains.PARAMS, **spatial.PARAMS, **migration.PARAMS}
 
 class Operation(StrEnum):
+    RADAR_DC = radar_filters.DC
+    RADAR_DEWOW = radar_filters.DEWOW
+    RADAR_BAND = radar_filters.BAND
+    RADAR_BUTTER = radar_filters.BUTTER
+    RADAR_AGC = radar_filters.AGC
+    RADAR_LINEAR = radar_filters.LINEAR
+    RADAR_EXP = radar_filters.EXP
+    RADAR_MANUAL = radar_filters.MANUAL
+    RADAR_BACKGROUND = radar_filters.BACKGROUND
+    RADAR_MIX = radar_filters.MIX
+    RADAR_MEDIAN = radar_filters.MEDIAN
+    RADAR_WEAK = radar_filters.WEAK
+    RADAR_PARTIAL = radar_filters.PARTIAL
+    RADAR_SPIKE = radar_filters.SPIKE
+    RADAR_PREDICT = radar_filters.PREDICT
     KIRCHHOFF = migration.KIRCHHOFF
     DIFFRACTION = migration.STACK
     EXPERIMENTAL = migration.EXPERIMENTAL
@@ -160,7 +175,18 @@ class Stack:
     def spatial_grid(self):
         return any(l.visible and (l.operation in spatial.PARAMS or l.operation in migration.PARAMS) for l in self.layers)
 
+    @property
+    def radar_grid(self):
+        return any(l.visible and l.operation in radar_filters.GRID for l in self.layers)
+
     def validate_profile(self,profile):
+        from .domain import Modality
+        for layer in self.layers:
+            if layer.operation in radar_filters.PARAMS:
+                if profile.modality is not Modality.GPR:
+                    raise ValueError("Radar filters require a GPR profile.")
+            elif profile.modality is Modality.GPR and layer.operation not in (Operation.GAIN,Operation.OFFSET):
+                raise ValueError("Use radar filters with MHz and ns units on GPR profiles.")
         if sum(l.operation in migration.PARAMS for l in self.layers)>1:
             raise ValueError("Use one migration per profile.")
         if self.spatial_grid:
@@ -176,7 +202,8 @@ class Stack:
         if any(l.operation in PARAMS for l in self.layers):
             fs=filters1d.sample_rate(profile)
             for l in self.layers:
-                if l.operation in filters1d.PARAMS:filters1d.validate(l.operation,l.value,fs,profile.shape[0])
+                if l.operation in radar_filters.PARAMS:radar_filters.validate(l.operation,l.value,fs,profile.shape[0])
+                elif l.operation in filters1d.PARAMS:filters1d.validate(l.operation,l.value,fs,profile.shape[0])
                 elif l.operation in migration.PARAMS:
                     migration.geometry(profile,l.value)
                     if l.operation == migration.EXPERIMENTAL and any(l.value[3:7]):
@@ -206,7 +233,7 @@ class Stack:
         rows=tuple(copy_layer(l,i) for i,l in enumerate(source.layers))
         return Stack(self.layers+rows,self.next_id+len(rows))
 
-    def evaluate(self,data,valid=None,*,fs=None,distance=None,records=None,offset=0,total=None,backgrounds=None,protected=None):
+    def evaluate(self,data,valid=None,*,fs=None,distance=None,records=None,offset=0,total=None,backgrounds=None,protected=None,check=None,progress=None):
         """Derived float64 copy, NaN for invalid/overflow; never fill missing data."""
         a=np.array(data,dtype=np.float64,copy=True)
         if valid is not None:
@@ -215,10 +242,19 @@ class Stack:
                 raise ValueError("Invalid mask.")
             a[~v]=np.nan
         a[~np.isfinite(a)]=np.nan
+        partial = ~np.isfinite(a).all(axis=0) if any(l.operation==radar_filters.PARTIAL for l in self.layers) else None
+        if self.radar_grid and (offset or (total is not None and total!=a.shape[1])):
+            raise ValueError("Radar neighbourhood filters require the original full grid.")
         with np.errstate(over="ignore",invalid="ignore"):
-            for l in self.layers:
+            for number,l in enumerate(self.layers):
+                if check:
+                    check()
                 if l.visible:
-                    if l.operation is Operation.EXCLUDE:
+                    if l.operation in radar_filters.PARAMS:
+                        callback = (lambda i,n:progress(number+i/n,len(self.layers))) if progress else None
+                        a=radar_filters.apply(l.operation,l.value,fs,a,records=records,
+                                              partial=partial,check=check,progress=callback)
+                    elif l.operation is Operation.EXCLUDE:
                         l.value.apply(a,records)
                     elif l.operation in MUTES:
                         a=l.value.apply(l.operation,a,records)

@@ -95,3 +95,41 @@ def display_settings(parent,current):
     form.addRow(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return selected[0]
+
+
+def compute_radar(window,profile,recipe):
+    """Validate the full result off the GUI thread before publishing a layer."""
+    from PySide6.QtCore import QEventLoop, Qt
+    from PySide6.QtWidgets import QProgressDialog
+    from echodzpro.filters1d import sample_rate
+    from .qt_export import ExportWorker
+
+    def job(token,progress):
+        return recipe.evaluate(profile.amplitudes,profile.valid_mask,fs=sample_rate(profile),
+                               records=profile.record_ids,check=token.check,progress=progress)
+
+    dialog = QProgressDialog("Processing ground radar...", "Cancel", 0, 100, window)
+    dialog.setWindowTitle("GPR processing")
+    dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+    dialog.setAutoClose(False)
+    dialog.setAutoReset(False)
+    dialog.setMinimumDuration(250)
+    worker = ExportWorker(job,dialog)
+    loop = QEventLoop()
+    worker.progress.connect(dialog.setValue)
+    dialog.canceled.connect(worker.token.cancel)
+    worker.finished.connect(loop.quit)
+    dialog.setValue(0)
+    try:
+        worker.start()
+        loop.exec()
+        worker.wait()
+        worker.token.check()
+        if worker.error is not None:
+            raise worker.error
+        return worker.result
+    finally:
+        worker.token.cancel()
+        worker.wait()
+        dialog.reset()
+        dialog.deleteLater()
