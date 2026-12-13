@@ -122,7 +122,44 @@ def _indices(start,stop,cap):
     # Representative center of each equal-sized display bin.
     return start+((2*np.arange(k,dtype=np.int64)+1)*n)//(2*k)
 
-def render_frame(profile,g,viewport=None,*,max_samples=1024,max_traces=2048,processing=None):
+class TracePreviewCache:
+    """Bounded LRU for complete, independently processed display traces."""
+
+    def __init__(self, max_bytes=32*1024**2):
+        from collections import OrderedDict
+        self.max_bytes=max_bytes
+        self.traces=OrderedDict()
+        self.clear()
+
+    def clear(self):
+        self.traces.clear()
+        self.profile=self.stack=self.distance=None
+        self.used=0
+
+    def bind(self, profile, stack):
+        if self.profile is not profile or self.stack != stack:
+            self.clear()
+            self.distance=stack.distance(profile)
+            self.profile=profile
+            self.stack=stack
+
+    def get(self, column):
+        trace=self.traces.get(column)
+        if trace is not None:
+            self.traces.move_to_end(column)
+        return trace
+
+    def remember(self,column,trace):
+        if trace.nbytes > self.max_bytes:
+            return
+        while self.used+trace.nbytes > self.max_bytes:
+            _,old=self.traces.popitem(last=False)
+            self.used-=old.nbytes
+        self.traces[column]=trace.copy()
+        self.used+=trace.nbytes
+
+
+def render_frame(profile,g,viewport=None,*,max_samples=1024,max_traces=2048,processing=None,preview_cache=None):
     if not all(type(n) is int and 1<=n<=4096 for n in (max_samples,max_traces)):
         raise ValueError("Invalid render pixel budget.")
     sa=g.x if g.side else g.y
@@ -136,16 +173,23 @@ def render_frame(profile,g,viewport=None,*,max_samples=1024,max_traces=2048,proc
         return None
     sw,tw=(wx,wy) if g.side else (wy,wx)
     si,ti=_indices(*sw,max_samples),_indices(*tw,max_traces)
-    data=sample_grid(profile,g,si,ti,processing=processing)
+    data=sample_grid(profile,g,si,ti,processing=processing,preview_cache=preview_cache)
     x0,x1=g.x.edges(*wx)
     y0,y1=g.y.edges(*wy)
     return Frame(data.T if g.side else data,(x0,y0,x1-x0,y1-y0),si,ti,
                  len(si)<sw[1]-sw[0] or len(ti)<tw[1]-tw[0])
 
-def sample_grid(profile,g,si,ti,processing=None):
+def sample_grid(profile,g,si,ti,processing=None,*,preview_cache=None):
     """Bounded display samples at explicit grid and trace positions."""
     sa=g.x if g.side else g.y
     metric_ping=profile.ping_depth is not None and sa.label==("Slant range (m)" if g.side else "Acoustic range (m)")
+    if not metric_ping and processing is not None:
+        native_si=profile.shape[0]-1-si if g.port else si
+        if processing.spatial_grid:
+            from echodzpro.spatial import grid
+            return grid(processing,profile,native_si,ti)
+        if processing.full_trace:
+            return _filtered_traces(profile,processing,native_si,ti,preview_cache)
     if metric_ping:
         ping=profile.ping_depth
         depth=sa.origin+si[:,None]*sa.step
@@ -163,25 +207,43 @@ def sample_grid(profile,g,si,ti,processing=None):
         native_si=profile.shape[0]-1-si if g.port else si
         raw=display_counts(profile,native_si[:,None],ti)
         valid=profile.valid_mask[np.ix_(native_si,ti)]
-    if processing is not None and processing.spatial_grid:
-        from echodzpro.spatial import grid
-        return grid(processing,profile,native_si,ti)
-    if processing is not None and processing.full_trace:
-        from echodzpro.filters1d import sample_rate
-        fs=sample_rate(profile)
-        distance=processing.distance(profile)
-        data=np.empty((len(si),len(ti)),dtype=float)
-        block=max(1,min(48,1000000//profile.shape[0]))
-        for k in range(0,len(ti),block):
-            cols=ti[k:k+block]
-            result=processing.evaluate(profile.amplitudes[:,cols],profile.valid_mask[:,cols],fs=fs,records=profile.record_ids[cols],distance=None if distance is None else distance[cols])
-            data[:,k:k+len(cols)]=result[native_si,:]
-    elif processing is not None and processing.layers:
+    if processing is not None and processing.layers:
         data=processing.evaluate(raw,valid)
     else:
         data=raw.astype(np.float64,copy=False)
         data[~valid]=np.nan
     return data
+
+def _filtered_traces(profile,processing,si,ti,cache):
+    from echodzpro.filters1d import sample_rate
+
+    fs=sample_rate(profile)
+    if cache is None:
+        distance=processing.distance(profile)
+    else:
+        cache.bind(profile,processing)
+        distance=cache.distance
+    data=np.empty((len(si),len(ti)),dtype=float)
+    missing={}
+    for position,column in enumerate(ti):
+        trace=None if cache is None else cache.get(column)
+        if trace is None:
+            missing.setdefault(column,[]).append(position)
+        else:
+            data[:,position]=trace[si]
+
+    columns=np.asarray(list(missing),dtype=np.intp)
+    width=max(1,min(48,1000000//profile.shape[0]))
+    for start in range(0,len(columns),width):
+        cols=columns[start:start+width]
+        result=processing.evaluate(profile.amplitudes[:,cols],profile.valid_mask[:,cols],
+                                   fs=fs,records=profile.record_ids[cols],
+                                   distance=None if distance is None else distance[cols])
+        for column,trace in zip(cols,result.T):
+            data[:,missing[column]]=trace[si,None]
+            if cache is not None:cache.remember(column,trace)
+    return data
+
 
 def levels(data):
     finite=data[np.isfinite(data)]

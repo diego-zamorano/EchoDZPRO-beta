@@ -115,3 +115,34 @@ def test_overview_never_pads_short_profiles(traces):
     else:
         assert frame.reduced
         assert np.all(np.diff(frame.trace_indices) > 0)
+
+
+def test_filtered_preview_cache_reuses_overlap(monkeypatch):
+    from echodzpro.processing import Stack
+    from echodzpro.ui.viewer import TracePreviewCache, sample_grid
+
+    p=profile(shape=(24,80))
+    g=geometry(p)
+    stack=Stack().add("Butterworth Band-pass",(100,1200,4))
+    rows=np.arange(0,24,2)
+    first=np.arange(32)
+    second=np.array([*range(16,48),18])
+    expected=sample_grid(p,g,rows,second,processing=stack)
+    evaluated=[]
+    original=Stack.evaluate
+
+    def tracked(self,data,*args,**kwargs):
+        evaluated.append(data.shape[1])
+        return original(self,data,*args,**kwargs)
+
+    monkeypatch.setattr(Stack,"evaluate",tracked)
+    cache=TracePreviewCache(max_bytes=24*8*32)
+    sample_grid(p,g,rows,first,processing=stack,preview_cache=cache)
+    actual=sample_grid(p,g,rows,second,processing=stack,preview_cache=cache)
+    np.testing.assert_array_equal(actual,expected)
+    assert evaluated==[32,16]
+    assert cache.used<=cache.max_bytes
+    changed=stack.add("Gain",2)
+    result=sample_grid(p,g,rows,second,processing=changed,preview_cache=cache)
+    assert evaluated[-1]==32
+    np.testing.assert_array_equal(result,sample_grid(p,g,rows,second,processing=changed))

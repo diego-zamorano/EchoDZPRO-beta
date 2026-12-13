@@ -2,6 +2,7 @@
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QRectF, Signal
 from .sidevu import RAW3, display_counts
+from .viewer import TracePreviewCache
 from .viewer import geometry, render_frame, levels, navigate, native_value
 import numpy as np
 from echodzpro.domain import Modality
@@ -37,6 +38,7 @@ class ProfilePlot(pg.PlotWidget):
         self._show_bottom=False
         self.getViewBox().setMouseMode(pg.ViewBox.PanMode)
         self.getViewBox().disableAutoRange()
+        self._preview_cache=TracePreviewCache()
         self.profile=None
         self.pair=None
         self.processing=None
@@ -151,7 +153,7 @@ class ProfilePlot(pg.PlotWidget):
         if self.profile is None or self._busy:
             return
         ranges=self.getViewBox().viewRange()
-        self.frame=self.pair.frame(ranges,processing=self.processing) if self.pair is not None else render_frame(self.profile,self.display_geometry,ranges,processing=self.processing)
+        self.frame=self.pair.frame(ranges,processing=self.processing) if self.pair is not None else render_frame(self.profile,self.display_geometry,ranges,processing=self.processing,preview_cache=self._preview_cache)
         if self.frame is None:
             self.image.clear()
         else:
@@ -250,6 +252,8 @@ class ProfilePlot(pg.PlotWidget):
                 if p.modality is Modality.SEISMICS:
                     self._distance,self._distance_note=cumulative_distance(p)
             self.pair=pair
+            if self._preview_cache.profile is not p or self._preview_cache.stack != processing:
+                self._preview_cache.clear()
             self.processing=processing
             self.frame=None
             self.display_geometry=None if p is None else (pair.geometry if pair is not None else geometry(p))
@@ -282,7 +286,7 @@ class ProfilePlot(pg.PlotWidget):
             original=pair.frame() if pair is not None else render_frame(p,g)
             self._level_sample=original.data if self._auto_contrast_sample is None else self._auto_contrast_sample
             self._recalculate_levels()
-            initial=pair.frame(processing=processing) if pair is not None else (original if not self.processing or not self.processing.layers else render_frame(p,g,processing=self.processing))
+            initial=pair.frame(processing=processing) if pair is not None else (original if not self.processing or not self.processing.layers else render_frame(p,g,processing=self.processing,preview_cache=self._preview_cache))
             self._paint(initial)
             (xl,xh),(yl,yh)=g.bounds
             vb=self.getViewBox()
@@ -307,6 +311,8 @@ class ProfilePlot(pg.PlotWidget):
             self._render()
 
     def set_processing(self,processing):
+        if self.processing != processing:
+            self._preview_cache.clear()
         self.processing=processing
         if self.profile is not None:
             self._render()

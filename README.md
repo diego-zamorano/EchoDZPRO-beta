@@ -1,3 +1,7 @@
+# EchoDZPRO v0.43 - Rendimiento de navegacion sismica
+
+Reutiliza trazas filtradas entre ventanas de la vista sismica con una cache acotada.
+
 # EchoDZPRO v0.42 - Cache temporal y procesamiento por bloques
 
 Cache SSD para RSD y sismica, con recortes y reapertura. El hito 0.41 de proyectos MATLAB se retiro del alcance.
