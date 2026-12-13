@@ -8,6 +8,7 @@ from .io import ByteSource, Limits, InvalidRecording, UnsupportedFormat, Cancell
 
 class Format(StrEnum):
     RSD = 'Garmin RSD'
+    AIR_BIN = 'Airborne radar BIN'
     GPR_TXT = 'GPR TXT'
     BUBBLES_TXT = 'Bubbles TXT'
     BUBBLES_DAT = 'Bubbles DAT'
@@ -122,6 +123,12 @@ class FormatRegistry:
         if source.path.suffix.lower() in ('.gpr', '.rd3', '.rd7', '.dzt', '.dt1', '.rad', '.rd5'):
             raise UnsupportedFormat('Radar is outside the supported scope.')
         # 3600 bytes are necessary for SEG-Y preflight; fail explicitly if budget smaller.
+        from .airborne import channel,campaign
+        if channel(source.path):
+            token.check()
+            if source.size%4 or (campaign(source.path) and source.size%(4*8192)):
+                raise InvalidRecording("Incomplete airborne radar BIN.")
+            return Candidate(Format.AIR_BIN, "AD channel suffix. Verify Float32 trace geometry.", source.size, not campaign(source.path))
         head = source.read(0, min(source.size, 3600), token=token)
         results = []
         errors = []

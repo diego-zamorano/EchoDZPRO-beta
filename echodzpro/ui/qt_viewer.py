@@ -121,12 +121,17 @@ class ProfilePlot(pg.PlotWidget):
             self.sample_inspected.emit(None,0,0)
             self.value_notice.setText("");self.value_notice.setToolTip(""); return
         j,i,raw,bottom=v
-        if profile.modality not in (Modality.SEISMICS,Modality.GPR):
+        if profile.modality not in (Modality.SEISMICS,Modality.GPR,Modality.AIRBORNE):
             self.sample_inspected.emit(profile,j,i)
         extra="" if bottom is None else f" | Recorded bottom: {bottom:.2f} m"
         if self.pair is not None:extra+=(" | Port" if profile is self.pair.port else " | Starboard")
         if profile.modality is Modality.SEISMICS:
             msg=cursor_text(profile,self.display_geometry,j,i,raw,self.seismic_display,self._reference_bottom,self._distance)
+            self.value_notice.setText(msg)
+            self.value_notice.setToolTip(msg)
+        elif profile.modality is Modality.AIRBORNE:
+            t = profile.sample_axes[0].values[i]
+            msg = f"Trace {profile.record_ids[j]} | Sample {i+1} | Instrument time {t:g} ns | Raw: {raw:.9g}"
             self.value_notice.setText(msg)
             self.value_notice.setToolTip(msg)
         elif profile.modality is Modality.GPR:
@@ -213,7 +218,7 @@ class ProfilePlot(pg.PlotWidget):
         from .palettes import adjusted_levels
         if self._level_sample is None:return
         seis=self.profile.modality is Modality.SEISMICS
-        if self.profile is not None and self.profile.modality is Modality.GPR:
+        if self.profile is not None and self.profile.modality in (Modality.GPR,Modality.AIRBORNE):
             values = self._level_sample[np.isfinite(self._level_sample)]
             limit = float(np.percentile(np.abs(values),99)) if values.size else 0.
             if limit == 0 and values.size:
@@ -328,7 +333,7 @@ class ProfilePlot(pg.PlotWidget):
             self._distance_note=""
             if p is not None:
                 from .palettes import SEISMIC_DEFAULT,RSD_DEFAULT,RADAR_DEFAULT
-                radar = p.modality is Modality.GPR
+                radar = p.modality in (Modality.GPR,Modality.AIRBORNE)
                 default=RADAR_DEFAULT if radar else SEISMIC_DEFAULT if p.modality is Modality.SEISMICS else RSD_DEFAULT
                 name,inv,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample=self._display_states.get((p.source,pair is not None),(default,radar,0.,1.,SeismicDisplay(),None))
                 self.set_palette(name,inv)
@@ -356,6 +361,8 @@ class ProfilePlot(pg.PlotWidget):
             self.getViewBox().invertX(False)
             self.setLabel("bottom",g.x.label)
             self.setLabel("left",g.y.label)
+            if p.modality is Modality.AIRBORNE:
+                label += f" | {p.shape[1]} traces × {p.shape[0]} samples | {p.sample_axes[0].values[1]:g} ns | No GPS attached"
             self._base_notice=label + (" | Legacy 16-bit view (3-byte layout unvalidated)" if p.amplitude_unit==RAW3 else "") + (" | Sample index (no valid range)" if p.ping_depth is not None and g.y.label=="Sample index" else "")
             if self.notice is not None:
                 self.notice.setToolTip(label+" | Amplitude: "+p.amplitude_unit+

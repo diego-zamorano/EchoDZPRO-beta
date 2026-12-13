@@ -306,7 +306,7 @@ class MainWindow(QMainWindow):
         self._action("cut","Cut seismic interval...",self.cut_interval,cut_merge)
         self._action("merge","Merge seismic profiles...",self.merge_profiles,cut_merge)
         self._action("settings","RSD coordinate reference system...",self.rsd_datum_settings,settings)
-        self._action("advanced_import","Ask about optional GPS files on open",lambda enabled:None,settings,checkable=True)
+        self._action("advanced_import","Advanced import (GPS and acquisition settings)",lambda enabled:None,settings,checkable=True)
         from .coordinate_settings import configure
         self._action("coordinate_reference","Profile coordinate reference...",lambda:configure(self),settings)
         palette_button=QToolButton(self)
@@ -798,7 +798,7 @@ class MainWindow(QMainWindow):
     def open_rsd(self):
         append=bool(self.session.entries) and not self.session.demo
         title="Add Files (one or more recordings)" if append else "Open File (one or more recordings)"
-        paths,_=QFileDialog.getOpenFileNames(self,title,"","Supported recordings (*.rsd *.RSD *.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;Garmin RSD (*.rsd *.RSD);;Ground radar (*.txt *.TXT);;Seismic recordings (*.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;All files (*)")
+        paths,_=QFileDialog.getOpenFileNames(self,title,"","Supported recordings (*.rsd *.RSD *.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;Garmin RSD (*.rsd *.RSD);;Ground radar (*.txt *.TXT);;Airborne radar (*.ad1.bin *.ad2.bin);;Seismic recordings (*.txt *.TXT *.dat *.DAT *.par *.PAR *.??t *.??T *.??r *.??R *.sgy *.SGY *.segy *.SEGY *.bin *.BIN);;All files (*)")
         if not paths:return
         if append:
             self._import_transaction(paths,"append")
@@ -893,6 +893,17 @@ class MainWindow(QMainWindow):
                 path=str(paths[0]) if operation=="import" else [str(x) for x in paths]
                 for source in paths:
                     ext=source.suffix.lower()
+                    from echodzpro.readers.airborne import channel,campaign
+                    if channel(source):
+                        if not campaign(source) or self.actions["advanced_import"].isChecked():
+                            from .qt_filter_form import parameters
+                            values=parameters(self,"Airborne radar "+channel(source).upper(),[
+                                ("Samples per trace",8192,2,1000000,int),
+                                ("Sample interval (ns)",2.5,.000001,1e9)],
+                                source.name+" — Float32 little-endian. Confirm geometry. CSV is not attached.")
+                            if values is None:return
+                            options[str(source)]=dict(samples=values[0],dt_ns=values[1])
+                        continue
                     if ext == ".txt":
                         from echodzpro.readers.formats import gpr_txt
                         from echodzpro.readers.io import ByteSource
@@ -1036,7 +1047,7 @@ class MainWindow(QMainWindow):
 
     def inspect_files(self):
         paths,_=QFileDialog.getOpenFileNames(self,"Inspect recordings","",
-            "Acoustic recordings (*.rsd *.RSD *.txt *.dat *.sgy *.segy);;All files (*)")
+            "Recordings (*.rsd *.RSD *.txt *.dat *.sgy *.segy *.ad1.bin *.ad2.bin);;All files (*)")
         if paths:
             try:
                 self.session.inspect(paths)
@@ -1209,7 +1220,7 @@ class MainWindow(QMainWindow):
         for key in ("brush","annotation_erase","poi","waypoint","capture"):self.actions[key].setEnabled(p is not None)
         for key in ("save_picking","load_picking","export_picking"):
             self.actions[key].setEnabled(active is not None and active.catalog is not None)
-        self.actions["export"].setEnabled(p is not None)
+        self.actions["export"].setEnabled(p is not None and not p.source.stream.startswith("air:"))
         project=self.session.project
         self.actions["settings"].setEnabled(project is not None and project.has_rsd)
         from echodzpro.rsd_crs import effective_rsd_crs
@@ -1426,7 +1437,7 @@ class MainWindow(QMainWindow):
         self.track_plot.setVisible(True)
         self.track_plot.update_attribution()
         self.actions["large_map"].setEnabled(bool(self.track_plot._tracks))
-        self.actions["save_project"].setEnabled(bool(self.session.entries) and not self.session.demo and all(e.profile.source.stream.startswith(("rsd:","bubbles:","reflex:","segy:","gpr:")) for e in self.session.entries))
+        self.actions["save_project"].setEnabled(bool(self.session.entries) and not self.session.demo and all(e.profile.source.stream.startswith(("rsd:","bubbles:","reflex:","segy:","gpr:","air:")) for e in self.session.entries))
         from echodzpro.rsd_crs import effective_rsd_crs, is_rsd
         if t is not None:
             reference=t.reference

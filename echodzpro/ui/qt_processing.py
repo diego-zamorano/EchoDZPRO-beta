@@ -197,6 +197,8 @@ class ProcessingPanel:
 
     def enable(self):
         h=self.history(); l=self.selected()
+        if self.profile() is not None and self.profile().modality is Modality.AIRBORNE:
+            h=None
         self.menu.setEnabled(h is not None)
         self.buttons["add"].setEnabled(h is not None)
         p=self.profile()

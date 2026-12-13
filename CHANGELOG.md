@@ -1,3 +1,7 @@
+# EchoDZPRO v0.55 Airborne AD1 and AD2
+
+Open airborne Float32 recordings with separate channel IDs, a native time axis in ns, inverted grayscale, integrity checks and project round trips. Keep external navigation detached.
+
 # EchoDZPRO v0.54.1 Filter Info and coordinate settings
 
 Add 63 interactive teaching examples with synthetic trace, section and spectrum comparisons. Default unassigned geographic coordinates to WGS 84 in the UI. Support local per-profile reference choices, compact raw sampling confirmation and optional manual CSV pairing. Enable saving GPR projects from File.

@@ -181,6 +181,8 @@ class Stack:
 
     def validate_profile(self,profile):
         from .domain import Modality
+        if profile.modality is Modality.AIRBORNE and self.layers:
+            raise ValueError("Airborne radar processing is not available yet.")
         for layer in self.layers:
             if layer.operation in radar_filters.PARAMS:
                 if profile.modality is not Modality.GPR:

@@ -39,7 +39,7 @@ def import_many(paths, *, token=None, progress=None, max_profile_bytes=DEFAULT_B
         digest=result.project.entries[0].profile.source.sha256
         if digest in digests: raise ValueError(f"Duplicate recording content: {path.name}")
         digests.add(digest)
-        entries.extend(replace(e,id=f"{'rsd' if e.profile.source.stream.startswith('rsd:') else 'gpr' if e.profile.source.stream=='gpr:txt' else 'seismic'}-{digest}:{e.profile.source.stream}") for e in result.project.entries)
+        entries.extend(replace(e,id=f"{'rsd' if e.profile.source.stream.startswith('rsd:') else 'air' if e.profile.source.stream.startswith('air:') else 'gpr' if e.profile.source.stream=='gpr:txt' else 'seismic'}-{digest}:{e.profile.source.stream}") for e in result.project.entries)
         for src,dst in zip(result.project.entries,entries[-len(result.project.entries):]):
             for paired in (False,True):
                 marks=result.project.marks(src.id,paired)
@@ -88,6 +88,9 @@ def import_recording(path, *, token=None, dat_options=None, **kwargs):
     import re
     path=canonical(path)
     ext=path.suffix.lower()
+    from .airborne import channel, import_airborne
+    if channel(path):
+        return import_airborne(path,options=dat_options,token=token,**kwargs)
     if ext in (".bin",".sgy",".segy") or re.fullmatch(r"\.\d{2}t",ext) or (ext==".dat" and reflex_header(path) is not None):
         return import_extended(path,token=token,**(dat_options or {}),**kwargs)
     candidate=default_registry().detect(ByteSource(path),token=token)

@@ -119,7 +119,7 @@ class PickingCatalog:
     def __init__(self, profile):
         if not isinstance(profile, Profile):
             raise TypeError("Expected Profile.")
-        if profile.modality is Modality.SIDEVU:
+        if profile.modality in (Modality.SIDEVU,Modality.AIRBORNE):
             raise PickingDisabled(f"Picking is disabled in {profile.modality}.")
         timed = profile.modality in (Modality.SEISMICS, Modality.GPR)
         kind = AxisKind.TWO_WAY_TIME if timed else AxisKind.DEPTH

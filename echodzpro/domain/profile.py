@@ -14,6 +14,7 @@ class Modality(StrEnum):
     SIDEVU = "SideVu"
     SEISMICS = "Seismics"
     GPR = "GPR"
+    AIRBORNE = "Airborne radar"
 
 
 _SAMPLE_KINDS = frozenset(AxisKind) - {AxisKind.ACQUISITION_TIME}

@@ -19,9 +19,29 @@ def main(argv=None):
     parser.add_argument("--decode-txt", metavar="FILE", help="Decode Bubbles TXT and summarize as JSON.")
     parser.add_argument("--decode-gpr", nargs=3, metavar=("TXT", "SAMPLES", "DT_NS"),
                         help="Check a ground radar TXT using explicit geometry.")
+    parser.add_argument("--decode-air",nargs=3,metavar=("BIN","SAMPLES","DT_NS"),
+                        help="Validate airborne Float32 channels without importing GPS.")
     args = parser.parse_args(argv)
     if sys.version_info[:3] != (3, 13, 5) or struct.calcsize("P") != 8:
         parser.exit(2, "Python 3.13.5 x64 is required.\n")
+    if args.decode_air:
+        if any(v for k,v in vars(args).items() if k!="decode_air"):
+            parser.error("--decode-air cannot be combined with other commands")
+        import json, hashlib
+        from echodzpro.readers.airborne import read_airborne
+        from echodzpro.readers import ReaderError
+        path,samples,dt=args.decode_air
+        try:
+            p=read_airborne(path,samples=int(samples),dt_ns=float(dt))
+        except (ReaderError,OSError,ValueError) as exc:
+            parser.exit(1,f"Airborne BIN decode failed: {exc}\n")
+        digest=hashlib.sha256()
+        for j in range(0,p.shape[1],64):
+            digest.update(p.amplitudes[:,j:j+64].T.tobytes())
+        print(json.dumps(dict(source_sha256=p.source.sha256,decoded_sha256=digest.hexdigest(),
+            stream=p.source.stream,samples=p.shape[0],traces=p.shape[1],
+            dt_ns=float(dt),last_ns=float(p.sample_axes[0].values[-1])),allow_nan=False))
+        return 0
     if args.decode_gpr:
         if any((args.decode_txt,args.decode_rsd,args.index_rsd,args.preflight,args.check,
                 args.reference,args.smoke_gui,args.probe_gui)):

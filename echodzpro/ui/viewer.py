@@ -84,7 +84,8 @@ def geometry(profile):
         raise TypeError("Expected Profile.")
     ns,nt=profile.shape
     side=profile.modality is Modality.SIDEVU
-    kinds=({Modality.GPR:(AxisKind.TWO_WAY_TIME,),
+    kinds=({Modality.AIRBORNE:(AxisKind.TWO_WAY_TIME,),
+            Modality.GPR:(AxisKind.TWO_WAY_TIME,),
             Modality.SEISMICS:(AxisKind.TWO_WAY_TIME,),
             Modality.SIDEVU:(AxisKind.SLANT_RANGE,),
             Modality.TRADITIONAL:(AxisKind.DEPTH,AxisKind.ONE_WAY_TIME,AxisKind.TWO_WAY_TIME),

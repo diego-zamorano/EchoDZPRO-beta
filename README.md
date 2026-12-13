@@ -1,8 +1,10 @@
-# EchoDZPRO v0.54.1
+# EchoDZPRO v0.55
+
+File > Open File accepts .ad1.bin and .ad2.bin airborne radar channels. The documented San Quintín flight pattern uses 8192 Float32 little-endian samples at 2.5 ns. For other flights, confirm the geometry. Settings > Advanced import allows overrides. Airborne GPS, processing and picking are pending. See docs/validacion_v0_55.md.
 
 Processing > Filter Info opens an interactive library. Info inside a parameter form starts a separate teaching example. Changes in the example never apply to the profile.
 
-Geographic coordinates without a datum default to WGS 84. Use Settings > Profile coordinate reference to select another CRS, UTM zone and hemisphere or unassigned XY. These preferences are local to the current computer. Settings > Ask about optional GPS files on open enables manual pairing. See docs/validacion_v0_54_1.md.
+Geographic coordinates without a datum default to WGS 84. Use Settings > Profile coordinate reference to select another CRS, UTM zone and hemisphere or unassigned XY. These preferences are local to the current computer. Settings > Advanced import enables manual pairing. See docs/validacion_v0_54_1.md.
 
 Ground radar preview. Open a GPR TXT with File > Open File. Confirm the number of samples and sample interval in ns. Select the Cipreses preset only for matching acquisition settings. Embedded GPS is used without joining an external CSV. Use View > GPR display settings to configure time zero, velocity and antenna separation for this session. Open Processing on a GPR profile for radar-specific processing in ns and MHz. See docs/validacion_v0_52.md for filter limits.
 
