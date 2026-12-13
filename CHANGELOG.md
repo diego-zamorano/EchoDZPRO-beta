@@ -1,3 +1,7 @@
+# EchoDZPRO v0.46
+
+Release the map provider menu, map credits and migration configuration dialog after use. Audit repeated window operations, picking cancellation, resizing and profile switching.
+
 # EchoDZPRO v0.45
 
 Add background recovery copies, File > Recover Project and a file picker for missing recordings. Verify replacements against saved hashes. Reject malformed profile records before loading sources.

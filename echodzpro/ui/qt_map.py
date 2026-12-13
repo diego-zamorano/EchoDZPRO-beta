@@ -147,7 +147,10 @@ class TrackMap(pg.PlotWidget):
         prefix='<a href="https://www.esri.com/">Powered by Esri</a><br>' if self.provider=="satellite" else ""
         dlg.setText(prefix+BASEMAP_CREDITS[self.provider])
         dlg.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def update_attribution(self):
         if self.attribution is not None:
@@ -172,7 +175,10 @@ class TrackMap(pg.PlotWidget):
         follow.toggled.connect(self.set_follow)
         menu.addAction("Show all compatible profiles",self.show_overview)
         if self.basemap:menu.addAction("Map credits...",self.show_credits)
-        menu.exec(position)
+        try:
+            menu.exec(position)
+        finally:
+            menu.deleteLater()
 
 
     def stop_tiles(self):

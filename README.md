@@ -1,4 +1,6 @@
-# EchoDZPRO v0.45
+# EchoDZPRO v0.46
+
+See docs/validacion_v0_46.md for the Windows interface audit.
 
 Use File > Recover Project... to browse recovery copies by modification date. Every three minutes, a visible session with unsaved changes and project saving enabled can write a separate .echo copy in local application data. A modal dialog or a running recovery job postpones the copy until the next interval. Keep the original recordings. If a recording moved, locate it when prompted. EchoDZPRO checks its SHA-256 before loading. Use Save Project after recovery to choose a permanent destination.
 

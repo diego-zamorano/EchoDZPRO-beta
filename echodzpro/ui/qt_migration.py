@@ -68,7 +68,10 @@ def configure(panel, op, previous):
             error.setText(str(exc))
     preview.clicked.connect(lambda: submit(True))
     buttons.accepted.connect(lambda: submit(False))
-    return dialog.params if dialog.exec() else None
+    try:
+        return dialog.params if dialog.exec() else None
+    finally:
+        dialog.deleteLater()
 
 
 def show_scan(parent,panel,op,params,center,speeds):
