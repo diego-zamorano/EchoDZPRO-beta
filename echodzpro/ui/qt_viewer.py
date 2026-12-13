@@ -209,7 +209,12 @@ class ProfilePlot(pg.PlotWidget):
         if signature==self._axis_signature:return
         self._axis_signature=signature
         right.mapping(lambda v:cfg.depth(v*factor,b))
-        right.setLabel("Depth est. (m)" if cfg.bottom_id is None else f"Depth est. (m) — trace {j+1}")
+        if cfg.bottom_id is None:
+            label=f"Depth est. (m) with v={cfg.water_velocity:g} m/s"
+        else:
+            label=(f"Depth est. (m) | water {cfg.water_velocity:g} m/s | "
+                   f"sediment {cfg.sediment_velocity:g} m/s | trace {j+1}")
+        right.setLabel(label)
         self.getPlotItem().showAxis("right")
         if cfg.distance_labels and self._distance is not None:
             bottom.mapping(lambda v:np.interp((v-g.x.origin)/g.x.step,np.arange(len(self._distance)),self._distance,left=np.nan,right=np.nan))
@@ -329,6 +334,34 @@ class ProfilePlot(pg.PlotWidget):
     def move(self,pan=(0.,0.),zoom=(1.,1.)):
         if self.display_geometry is not None:
             self._set_range(navigate(self.display_geometry,self.getViewBox().viewRange(),pan=pan,zoom=zoom))
+
+    def wheelEvent(self,event):
+        modifiers=event.modifiers()
+        ctrl=Qt.KeyboardModifier.ControlModifier
+        shift=Qt.KeyboardModifier.ShiftModifier
+        if self.display_geometry is None or modifiers not in (ctrl,shift):
+            return super().wheelEvent(event)
+        # Windows may send Shift+wheel as a horizontal wheel delta.
+        delta=event.angleDelta()
+        ticks=(delta.y() or delta.x())/120
+        if not ticks:
+            pixels=event.pixelDelta()
+            ticks=(pixels.y() or pixels.x())/120
+        event.accept()
+        if not ticks:return
+        axis=0 if modifiers==ctrl else 1
+        box=self.getViewBox()
+        point=box.mapSceneToView(self.mapToScene(event.position().toPoint()))
+        current=box.viewRange()
+        lo,hi=current[axis]
+        fraction=np.clip(((point.x(),point.y())[axis]-lo)/(hi-lo),0,1)
+        zoom=[1.,1.]
+        zoom[axis]=1.25**float(np.clip(ticks,-20,20))
+        proposed=navigate(self.display_geometry,current,zoom=zoom)
+        width=proposed[axis][1]-proposed[axis][0]
+        pan=[0.,0.]
+        pan[axis]=(fraction-.5)*(1-width/(hi-lo))
+        self._set_range(navigate(self.display_geometry,current,pan=pan,zoom=zoom))
 
     def keyPressEvent(self,event):
         key=event.key()

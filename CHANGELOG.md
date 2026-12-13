@@ -1,3 +1,7 @@
+# EchoDZPRO v0.43.3
+
+Ctrl+wheel zooms the screen horizontally and Shift+wheel vertically around the pointer. The seismic depth axis shows the active conversion velocities. The recording selector fits the active filename. The left toolbar groups display, measurement, marking and capture tools. In Layers, blue marks selection, green marks an unlocked layer and orange marks a hidden layer.
+
 # EchoDZPRO v0.43.2
 
 Use Picking > Add Horizon to add a horizon. The optional picking toolbar provides Manual Picking, Smart Picking and Picking Settings. Use Picking Settings to load, save or export the selected picking. XYZ text stores native horizontal coordinates with acoustic depth (m) or seismic TWT (ms). KMZ and Shapefile ZIP carry those values as attributes. Choose 0.1 to 100 percent of located picks in trace order.

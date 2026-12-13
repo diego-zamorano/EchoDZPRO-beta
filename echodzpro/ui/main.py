@@ -26,6 +26,17 @@ from .qt_map import TrackMap, LargeMap
 from .session_history import SessionHistory, record_change
 import pyqtgraph as pg
 
+class RecordingSelector(QComboBox):
+    """Fit the selected label while allowing narrow profile windows."""
+    def sizeHint(self):
+        hint=super().sizeHint()
+        hint.setWidth(self.fontMetrics().horizontalAdvance(self.currentText())+38)
+        return hint
+
+    def minimumSizeHint(self):
+        return QSize(80,super().minimumSizeHint().height())
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -107,17 +118,26 @@ class MainWindow(QMainWindow):
         header_layout.setContentsMargins(0,0,0,0)
         header_layout.setSpacing(4)
         plot_column.layout().removeWidget(self.notice)
-        self.file_selector=QComboBox(header)
+        self.file_selector=RecordingSelector(header)
         self.file_selector.setObjectName("fileSelector")
-        self.file_selector.setMinimumContentsLength(18)
-        self.file_selector.setMaximumWidth(360)
-        self.file_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.file_selector.view().setMinimumWidth(400)
+        font=self.file_selector.font()
+        font.setBold(True)
+        self.file_selector.setFont(font)
+        self.file_selector.setSizePolicy(QSizePolicy.Policy.Maximum,QSizePolicy.Policy.Fixed)
+        self.file_selector.currentTextChanged.connect(lambda _:self.file_selector.updateGeometry())
         self.file_selector.currentIndexChanged.connect(self._file_combo_changed)
         self.file_selector.setToolTip("Select a recording or Add / Remove files.")
         header_layout.addWidget(self.file_selector)
         header_layout.addWidget(self.notice,1)
         plot_column.layout().insertWidget(0,header)
+        tools=panel.findChild(QWidget,"sideTools")
+        body.removeWidget(tools)
+        plot_column.layout().removeWidget(host)
+        profile_row=QHBoxLayout()
+        profile_row.setSpacing(3)
+        profile_row.addWidget(tools)
+        profile_row.addWidget(host,1)
+        plot_column.layout().insertLayout(1,profile_row)
         body.removeWidget(plot_column)
         body.removeWidget(right)
         # Keep the full-height map/history/layers column beside BOTH
@@ -285,9 +305,18 @@ class MainWindow(QMainWindow):
         palette_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         palette_button.setFixedSize(28,28)
         palette_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        sidebar.addWidget(palette_button)
+        from PySide6.QtWidgets import QFrame
+        def separator():
+            line=QFrame()
+            line.setFrameShape(QFrame.Shape.HLine)
+            line.setFixedHeight(4)
+            line.setStyleSheet("color:#a1adb9")
+            return line
+        sidebar.setSpacing(2)
+        sidebar.insertWidget(0,palette_button)
+        sidebar.insertWidget(1,separator())
         panel.findChild(QWidget,"mainTools").hide()
-        sidebar.addStretch(1)
+        sidebar.addWidget(separator())
         for key,title,mode in (("poi","Point of Interest","poi"),("waypoint","Waypoint","waypoint"),("brush","Brush","brush"),("annotation_erase","Eraser — drawings and markers","erase")):
             a=self._action(key,title,lambda m=mode:self.plot.annotation_tool.start(m),None)
             b=self._toolbutton(sidebar,a)
@@ -295,7 +324,9 @@ class MainWindow(QMainWindow):
                 b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                 b.customContextMenuRequested.connect(lambda _:self.plot.annotation_tool.choose_color())
                 b.setToolTip("Brush — right-click to choose color")
+        sidebar.addWidget(separator())
         self._action("capture","Capture profile PNG",self.capture_profile,None,sidebar)
+        sidebar.addStretch(1)
         for dock in (self.dock_profiles,self.dock_inspection,self.dock_picking):
             view.addAction(dock.toggleViewAction())
         colors=QMenu("Palette",palette_button)
@@ -1057,6 +1088,13 @@ class MainWindow(QMainWindow):
                     self.file_selector.setItemData(self.file_selector.count()-1,str(path),Qt.ItemDataRole.ToolTipRole)
                 self.file_selector.addItem("Add / Remove files...",None)
                 self.file_selector.setCurrentIndex(self.file_selector.findData(active.profile.source.sha256))
+            if real:
+                metrics=self.file_selector.fontMetrics()
+                width=max(metrics.horizontalAdvance(self.file_selector.itemText(i))
+                          for i in range(self.file_selector.count()))+42
+                self.file_selector.view().setMinimumWidth(min(width,self.screen().availableGeometry().width()-40))
+                self.file_selector.setToolTip(self.file_selector.currentText())
+                self.file_selector.updateGeometry()
             self.file_selector.setVisible(real)
         with QSignalBlocker(self.profiles), QSignalBlocker(self.channel_selector):
             self.profiles.clear()

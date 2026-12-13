@@ -68,6 +68,7 @@ class ProcessingPanel:
         button("delete","Delete layer",self.delete)
         row.addStretch(1)
         self.widget.currentItemChanged.connect(lambda *_:self.enable())
+        self.widget.itemSelectionChanged.connect(self.highlight)
         self.widget.itemDoubleClicked.connect(lambda *_:self.edit())
         self.entry_id=None
 
@@ -98,6 +99,22 @@ class ProcessingPanel:
                 if selected==0 or self.widget.currentItem() is None:self.widget.setCurrentItem(orig)
         self.widget.setMaximumHeight(max(0,sum(self.widget.sizeHintForRow(i) for i in range(self.widget.count()))+2*self.widget.frameWidth()))
         self.enable()
+        self.highlight()
+
+    def highlight(self):
+        for i in range(self.widget.count()):
+            item=self.widget.item(i)
+            row=self.widget.itemWidget(item)
+            if row is None:continue
+            selected=item.isSelected()
+            hidden=row.property("hiddenLayer")
+            background="#b7dcff" if selected else "#fbe8dc" if hidden else "transparent"
+            border="#1765ad" if selected else "transparent"
+            text="#843912" if hidden else "#12324c" if selected else "palette(text)"
+            row.setStyleSheet(
+                f"QWidget#layerRow {{background:{background}; border-left:3px solid {border};}}"
+                f"QLabel {{color:{text}; font-weight:{600 if selected else 400};}}"
+            )
 
     @staticmethod
     def layer_label(layer):
@@ -128,12 +145,18 @@ class ProcessingPanel:
         self.widget.addItem(item)
         row=QWidget(self.widget)
         row.setAccessibleName(label)
+        row.setObjectName("layerRow")
+        row.setProperty("hiddenLayer",not visible)
         layout=QHBoxLayout(row);layout.setContentsMargins(2,1,2,1);layout.setSpacing(3)
         def control(key,icon,enabled):
             button=QToolButton(row)
             button.setObjectName(key+"LayerButton")
             button.setIcon(tool_icon(icon))
             button.setToolTip("Toggle layer "+key)
+            if icon in ("unlock","hidden"):
+                color="#8ce0b9" if icon=="unlock" else "#ffad78"
+                button.setStyleSheet(f"QToolButton {{background:{color}; border-radius:3px; padding:2px;}}")
+                button.setToolTip("Unlocked - click to lock" if icon=="unlock" else "Hidden - click to show")
             button.setEnabled(enabled)
             def change():
                 self.widget.setCurrentItem(item)

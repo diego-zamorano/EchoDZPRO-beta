@@ -1197,3 +1197,48 @@ def test_horizon_toolbar(window):
     for _ in range(15):c=c.add()
     assert len(set(h.color for h in c.horizons))==len(c.horizons)
     with pytest.raises(ValueError):c.properties(2,color=c.get(1).color.lower())
+
+
+@pytest.mark.parametrize("channel",[0,3,4])
+def test_screen_wheel_and_sidebar(window,qtbot,channel):
+    import numpy as np
+    from PySide6.QtCore import QPoint,QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication,QWidget
+    window.open_demo()
+    window.profiles.setCurrentRow(channel)
+    plot=window.plot
+    QApplication.processEvents()
+    button=window.findChild(QWidget,"paletteButton")
+    assert button.mapTo(window,QPoint()).y()==plot.mapTo(window,QPoint()).y()
+    if channel==4:
+        assert "v=1500 m/s" in plot.getAxis("right").labelText
+    view=plot.viewport()
+    pos=view.rect().center()
+    for axis,mod in enumerate([Qt.ControlModifier,Qt.ShiftModifier]):
+        plot.reset_view()
+        before=np.asarray(plot.getViewBox().viewRange())
+        for step in [120,-120]:
+            delta=QPoint(step,0) if axis else QPoint(0,step)
+            event=QWheelEvent(QPointF(pos),QPointF(view.mapToGlobal(pos)),QPoint(),delta,
+                              Qt.NoButton,mod,Qt.NoScrollPhase,False)
+            QApplication.sendEvent(view,event)
+            after=np.asarray(plot.getViewBox().viewRange())
+            np.testing.assert_allclose(after[1-axis],before[1-axis],atol=1e-8)
+            assert np.ptp(after[axis])==pytest.approx(np.ptp(before[axis])*(.8 if step>0 else 1))
+
+
+def test_layer_selection_colors(window,qtbot):
+    from PySide6.QtWidgets import QToolButton
+    window.open_demo()
+    panel=window.processing_panel
+    panel.command(lambda s:s.add("Gain",2).add("Offset",3))
+    widget=panel.widget
+    item=widget.item(1)
+    qtbot.mouseClick(widget.viewport(),Qt.LeftButton,pos=widget.visualItemRect(item).center())
+    row=widget.itemWidget(item)
+    assert item.isSelected() and "#b7dcff" in row.styleSheet()
+    assert "#8ce0b9" in row.findChild(QToolButton,"lockedLayerButton").styleSheet()
+    row.findChild(QToolButton,"visibleLayerButton").click()
+    row=widget.itemWidget(widget.item(1))
+    assert "#ffad78" in row.findChild(QToolButton,"visibleLayerButton").styleSheet()
