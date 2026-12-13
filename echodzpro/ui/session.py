@@ -106,7 +106,7 @@ class Session:
 
     @property
     def recordings(self):
-        """Content identities and paths in insertion order."""
+        """Content identities and paths in the current project order."""
         recordings={}
         for e in self.entries:recordings.setdefault(e.profile.source.sha256,e.path)
         return tuple(recordings.items())

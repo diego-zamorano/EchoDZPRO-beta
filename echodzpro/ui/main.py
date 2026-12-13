@@ -481,7 +481,7 @@ class MainWindow(QMainWindow):
         dlg.setWindowTitle("Add / Remove files")
         dlg.resize(580,330)
         layout=QVBoxLayout(dlg)
-        layout.addWidget(QLabel("Loaded recordings — select one or more to remove from this session."))
+        layout.addWidget(QLabel("Select one recording to move, or one or more to remove from the session."))
         listing=QListWidget(dlg)
         listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         for digest,path in self.session.recordings:
@@ -495,18 +495,57 @@ class MainWindow(QMainWindow):
         add=QPushButton("Add Files...",dlg)
         remove=QPushButton("Remove selected",dlg)
         close=QPushButton("Close",dlg)
-        remove.setEnabled(False)
-        listing.itemSelectionChanged.connect(lambda:remove.setEnabled(bool(listing.selectedItems())))
+        up = QPushButton("Move up", dlg)
+        down = QPushButton("Move down", dlg)
+        apply_order = QPushButton("Apply order", dlg)
+        original = tuple(digest for digest, _ in self.session.recordings)
+
+        def order():
+            return tuple(listing.item(i).data(Qt.ItemDataRole.UserRole) for i in range(listing.count()))
+
+        def update_controls():
+            selected = listing.selectedItems()
+            index = listing.row(selected[0]) if len(selected) == 1 else -1
+            up.setEnabled(index > 0)
+            down.setEnabled(0 <= index < listing.count() - 1)
+            changed = order() != original
+            apply_order.setEnabled(changed)
+            add.setEnabled(not changed)
+            remove.setEnabled(bool(selected) and not changed)
+            close.setText("Cancel" if changed else "Close")
+
+        def move_selected(step):
+            index = listing.row(listing.selectedItems()[0])
+            with QSignalBlocker(listing):
+                item = listing.takeItem(index)
+                listing.insertItem(index + step, item)
+                listing.setCurrentItem(item)
+            update_controls()
+
+        listing.itemSelectionChanged.connect(update_controls)
+        up.clicked.connect(lambda: move_selected(-1))
+        down.clicked.connect(lambda: move_selected(1))
+        apply_order.clicked.connect(dlg.accept)
+        update_controls()
         add.clicked.connect(lambda:dlg.done(2))
         remove.clicked.connect(lambda:dlg.done(3))
         close.clicked.connect(dlg.reject)
-        for button in (add,remove,close):controls.addWidget(button)
+        for button in (up,down,apply_order,add,remove,close):controls.addWidget(button)
         layout.addLayout(controls)
         try:
             result=dlg.exec()
+            requested = order()
             selected=[i.data(Qt.ItemDataRole.UserRole) for i in listing.selectedItems()]
         finally:dlg.deleteLater()
-        if result==2:self.open_rsd()
+        if result == QDialog.DialogCode.Accepted:
+            if self.session.project.reorder_recordings(requested):
+                self._dirty = True
+                project = self.session.project
+                self.history.record("Reorder recordings",
+                                    lambda: project.reorder_recordings(original),
+                                    lambda: project.reorder_recordings(requested))
+                self.refresh()
+        elif result==2:self.open_rsd()
         elif result==3 and selected:
             self.remove_recordings(selected)
 

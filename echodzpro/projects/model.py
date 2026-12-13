@@ -83,6 +83,19 @@ class Project:
         self._histories.update(new_histories)
         self._processing.update(new_processing)
 
+    def reorder_recordings(self, digests):
+        """Move complete acquisitions, retaining channel order and per-ID histories."""
+        groups = {}
+        for key, entry in self._entries.items():
+            groups.setdefault(entry.profile.source.sha256, []).append(key)
+        order = tuple(digests)
+        if len(order) != len(groups) or set(order) != groups.keys():
+            raise ValueError("Expected every recording exactly once.")
+        if order == tuple(groups):
+            return False
+        self._entries = {key: self._entries[key] for digest in order for key in groups[digest]}
+        return True
+
     def remove_entries(self, ids):
         """Remove only from this project; never delete source files."""
         ids = set(ids)
