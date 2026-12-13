@@ -1,6 +1,6 @@
-# EchoDZPRO v0.50
+# EchoDZPRO v0.51
 
-Ground radar preview. Open a GPR TXT with File > Open File. Confirm the number of samples and sample interval in ns. Select the Cipreses preset only for matching acquisition settings. Embedded GPS is used without joining an external CSV. See docs/validacion_v0_50.md for limits.
+Ground radar preview. Open a GPR TXT with File > Open File. Confirm the number of samples and sample interval in ns. Select the Cipreses preset only for matching acquisition settings. Embedded GPS is used without joining an external CSV. Use View > GPR display settings to configure time zero, velocity and antenna separation for this session. See docs/validacion_v0_51.md for limits.
 
 For the Windows candidate, extract the entire ZIP and double-click EchoDZPRO.exe. Keep the _internal folder beside it. Run Verify_Windows.bat for an offline scientific and graphical startup check. The report is written to the Windows temporary directory. The check does not require a recording.
 

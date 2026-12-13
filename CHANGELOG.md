@@ -1,3 +1,7 @@
+# EchoDZPRO v0.51 GPR navigation and display
+
+Separate instrument time, corrected TWT and optional depth in metres. Set time zero, velocity and antenna separation per GPR profile for the current session. Show embedded GPS distance or trace position. Keep native data, trace spacing and viewport unchanged.
+
 # EchoDZPRO v0.50 ground radar preview
 
 Open ground radar TXT profiles using explicit ns sampling and optional WGS 84 GPS. Preserve signed counts, partial records and acquisition identifiers. Save and reopen the original GPR profile. Choose GPS row direction independently of trace order when attaching LatLon coordinates to a seismic ReflexW profile.

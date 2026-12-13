@@ -1,6 +1,7 @@
 """Thin Qt adapter for the tested viewport model."""
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, QRectF, Signal
+from .radar_display import RadarDisplay
 from .sidevu import RAW3, display_counts
 from .viewer import TracePreviewCache
 from .viewer import geometry, render_frame, levels, navigate, native_value
@@ -28,7 +29,7 @@ class ProfilePlot(pg.PlotWidget):
     sample_inspected=Signal(object, int, int)
     profile_reset=Signal()
     def __init__(self, parent=None):
-        super().__init__(parent=parent,background="k",axisItems={k:MappedAxis(k) for k in ("bottom","right")})
+        super().__init__(parent=parent,background="k",axisItems={k:MappedAxis(k) for k in ("bottom","right","left")})
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         for axis in ("left","bottom"):
             self.getAxis(axis).setPen(pg.mkPen("#bfc5cc"))
@@ -65,6 +66,8 @@ class ProfilePlot(pg.PlotWidget):
         self._contrast=1.
         self.seismic_display=SeismicDisplay()
         self._display_states={}
+        self._radar_states={}
+        self.radar_display = RadarDisplay()
         self._reference_bottom=None
         self._distance=None
         self._distance_note=""
@@ -128,7 +131,9 @@ class ProfilePlot(pg.PlotWidget):
             self.value_notice.setToolTip(msg)
         elif profile.modality is Modality.GPR:
             t = profile.sample_axes[0].values[i]
-            msg = f"Trace {profile.record_ids[j]} | Sample {i+1} | TWT {t:g} ns | Raw: {int(raw)}"
+            msg = f"Trace {profile.record_ids[j]} | Sample {i+1} | {self.radar_display.cursor(t)} | Raw: {int(raw)}"
+            if self._distance is not None:
+                msg += f" | {self._distance[j]:.2f} m along track"
             self.value_notice.setText(msg)
             self.value_notice.setToolTip(msg)
         elif profile.amplitude_unit==RAW3:
@@ -200,9 +205,47 @@ class ProfilePlot(pg.PlotWidget):
         self._base_levels=seismic_levels(self._level_sample,self.seismic_display) if seis else levels(self._level_sample)
         self._levels=adjusted_levels(self._base_levels,0. if seis and self.seismic_display.symmetric else self._brightness,self._contrast)
 
+    def set_radar_display(self,settings):
+        if self.profile is None or self.profile.modality is not Modality.GPR or not isinstance(settings,RadarDisplay):
+            raise ValueError("GPR profile and display settings required.")
+        self._radar_states[self.profile.source] = self.radar_display = settings
+        self._update_axes()
+
+    def _radar_axes(self,p,g,right,bottom):
+        cfg = self.radar_display
+        if self._axis_signature == (p.source,cfg):
+            return
+        self._axis_signature = (p.source,cfg)
+        left = self.getAxis("left")
+        if cfg.zero_ns is None:
+            left.mapping(lambda v:v)
+            left.setLabel("Instrument time (ns)")
+        else:
+            left.mapping(cfg.corrected)
+            left.setLabel(f"Corrected TWT (ns) | t0={cfg.zero_ns:g} ns")
+        if cfg.velocity is None:
+            right.mapping(None)
+            self.getPlotItem().hideAxis("right")
+        else:
+            right.mapping(cfg.depth)
+            right.setLabel(f"Depth est. (m) | v={cfg.velocity:g} m/ns | offset={cfg.offset_m:g} m")
+            self.getPlotItem().showAxis("right")
+        distance = self._distance
+        if cfg.distance and distance is not None:
+            positions = np.arange(len(distance))
+            bottom.mapping(lambda v:np.interp((v-g.x.origin)/g.x.step,positions,distance,left=np.nan,right=np.nan))
+            bottom.setLabel(f"GPS distance (m) — trace-spaced | {distance[-1]:.2f} m total")
+        else:
+            bottom.mapping(lambda v: (v-g.x.origin)/g.x.step+1)
+            bottom.setLabel("Trace position (1-based)")
+        bottom.setToolTip(self._distance_note)
+
     def _update_axes(self):
         p,g=self.profile,self.display_geometry
         right,bottom=self.getAxis("right"),self.getAxis("bottom")
+        if p is not None and p.modality is Modality.GPR and g is not None:
+            self._radar_axes(p,g,right,bottom)
+            return
         factor=time_factor(g)
         if p is None or p.modality is not Modality.SEISMICS or factor is None:
             if self._axis_signature is not None:
@@ -236,6 +279,7 @@ class ProfilePlot(pg.PlotWidget):
 
     def clear_display_memory(self):
         self._display_states.clear()
+        self._radar_states.clear()
 
     def set_profile(self,p,label="",viewport=None,processing=None,pair=None):
         self._timer.stop()
@@ -249,6 +293,9 @@ class ProfilePlot(pg.PlotWidget):
         self._busy=True
         try:
             self.profile=p
+            self.getAxis("left").mapping(None)
+            self.getAxis("bottom").setToolTip("")
+            self.radar_display = self._radar_states.get(p.source,RadarDisplay()) if p else RadarDisplay()
             if self._axis_signature is not None:
                 self.getPlotItem().hideAxis("right")
                 self.getAxis("right").mapping(None)
@@ -265,7 +312,7 @@ class ProfilePlot(pg.PlotWidget):
                 default=SEISMIC_DEFAULT if p.modality in (Modality.SEISMICS, Modality.GPR) else RSD_DEFAULT
                 name,inv,self._brightness,self._contrast,self.seismic_display,self._auto_contrast_sample=self._display_states.get((p.source,pair is not None),(default,False,0.,1.,SeismicDisplay(),None))
                 self.set_palette(name,inv)
-                if p.modality is Modality.SEISMICS:
+                if p.modality in (Modality.SEISMICS,Modality.GPR):
                     self._distance,self._distance_note=cumulative_distance(p)
             self.pair=pair
             if self._preview_cache.profile is not p or self._preview_cache.stack != processing:

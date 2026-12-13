@@ -42,3 +42,56 @@ def acquisition_settings(parent,path):
     form.addRow(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted and values:
         return dict(values,gps_crs="EPSG:4326" if gps.isChecked() else None)
+
+
+def display_settings(parent,current):
+    from .radar_display import RadarDisplay
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("GPR display settings")
+    form = QFormLayout(dialog)
+    form.addRow(QLabel("Display only • current profile • current session"))
+    length = parent.plot._distance
+    if length is not None:
+        form.addRow(QLabel(f"Embedded GPS • horizontal path {length[-1]:.2f} m • external CSV not used"))
+    else:
+        form.addRow(QLabel("Distance unavailable. Check the embedded GPS and its reference."))
+    distance = QCheckBox("Show cumulative distance when available")
+    distance.setChecked(current.distance)
+    form.addRow(distance)
+    edits = []
+    for title,value in (("Time zero (ns)",current.zero_ns),
+                        ("Velocity (m/ns)",current.velocity),
+                        ("Antenna separation (m)",current.offset_m)):
+        entry = QLineEdit("" if value is None else str(value).removesuffix(".0"))
+        edits.append(entry)
+        form.addRow(title,entry)
+    edits[0].setPlaceholderText("Blank = instrument time")
+    edits[1].setPlaceholderText("Blank = hide depth")
+    form.addRow(QLabel("Depth assumes a flat reflector in one medium.\n"
+                       "Use the system delay as time zero. Zero separation assumes coincident antennas."))
+    error = QLabel()
+    error.setStyleSheet("color: #b33426")
+    form.addRow(error)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel |
+                              QDialogButtonBox.StandardButton.Reset)
+    selected = []
+    def accept():
+        try:
+            values = [float(e.text().strip().replace(",",".")) if e.text().strip() else None for e in edits]
+            selected.append(RadarDisplay(*values,distance=distance.isChecked()))
+        except ValueError as exc:
+            error.setText(str(exc))
+            return
+        dialog.accept()
+    def reset():
+        edits[0].clear()
+        edits[1].clear()
+        edits[2].setText("0")
+        distance.setChecked(True)
+        error.clear()
+    buttons.button(QDialogButtonBox.StandardButton.Reset).clicked.connect(reset)
+    buttons.accepted.connect(accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        return selected[0]

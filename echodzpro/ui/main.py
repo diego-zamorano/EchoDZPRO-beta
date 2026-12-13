@@ -358,6 +358,7 @@ class MainWindow(QMainWindow):
         self.multiples.action = self._action("multiples","Water-bottom multiples (diagnostic)...",
                                              self.multiples.toggle,view,checkable=True)
         self._action("clear_annotations","Clear all annotations in this view...",self.clear_annotations,edit)
+        self._action("gpr_display","GPR display settings...",self.configure_gpr_display,view)
         self._action("seismic_display","Seismic display settings...",self.configure_seismic_display,view)
         self._action("auto_contrast","Auto contrast (visible interval)",self.plot.auto_contrast,view)
         self._action("display_reset","Reset brightness / contrast",lambda:self.plot.set_display_adjustment(),view)
@@ -605,6 +606,14 @@ class MainWindow(QMainWindow):
         if not ok:return
         c,ok=QInputDialog.getDouble(self,"Contrast","Contrast (0.1 to 10)",self.plot._contrast,.1,10,2)
         if ok:self.plot.set_display_adjustment(b,c)
+
+    def configure_gpr_display(self):
+        from .qt_gpr import display_settings
+        if self.plot.profile is None or str(self.plot.profile.modality)!="GPR":
+            return
+        settings = display_settings(self,self.plot.radar_display)
+        if settings is not None:
+            self.plot.set_radar_display(settings)
 
     def configure_seismic_display(self):
         from dataclasses import replace
@@ -1156,6 +1165,7 @@ class MainWindow(QMainWindow):
         side=bool(g and g.side)
         axis=(g.x if side else g.y) if g else None
         metric=bool(axis and axis.label.startswith(("Acoustic range (","Slant range (","Depth (")) and str(p.modality)!="Seismics")
+        self.actions["gpr_display"].setEnabled(p is not None and str(p.modality)=="GPR")
         self.actions["seismic_display"].setEnabled(p is not None and str(p.modality)=="Seismics")
         self.actions["auto_contrast"].setEnabled(p is not None)
         self.actions["cut"].setEnabled(p is not None and str(p.modality)=="Seismics" and p.shape[1]>1 and not self.session.demo)
