@@ -60,6 +60,9 @@ class ProcessingPanel:
             target.addAction("Gain (scalar)" if op is Operation.GAIN else str(op),lambda checked=False,o=op:self.add(o))
         menu.addSeparator()
         self.paste_action=menu.addAction("Paste filters from...",self.paste_filters)
+        self.save_preset = menu.addAction("Save filter preset...",lambda: self.preset(True))
+        self.load_preset = menu.addAction("Append filter preset...",lambda: self.preset(False))
+        self.compare_action = menu.addAction("Before / after last visible filter...", self.compare)
         # Keep submenu QAction wrappers alive in PySide6.
         self.menu_actions=menu.actions()
         add.setMenu(menu)
@@ -185,7 +188,87 @@ class ProcessingPanel:
         self.spatial_menu.setEnabled(seismic)
         self.migration_menu.setEnabled(seismic)
         self.paste_action.setEnabled(seismic and bool(self.paste_sources()))
+        self.save_preset.setEnabled(seismic and bool(h.current.layers))
+        self.load_preset.setEnabled(seismic)
+        self.compare_action.setEnabled(seismic and any(l.visible for l in h.current.layers))
         for key in ("rename","delete"): self.buttons[key].setEnabled(l is not None and not l.locked)
+
+    def preset(self, saving):
+        from PySide6.QtCore import QSaveFile, QIODevice
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from echodzpro import filter_presets
+        pattern = "EchoDZPRO filter preset (*.efilters.json)"
+        try:
+            if saving:
+                data = filter_presets.encode(self.history().current)
+                name,_ = QFileDialog.getSaveFileName(self.window,"Save filter preset","filters.efilters.json",pattern)
+                if not name:
+                    return
+                if not name.lower().endswith(".efilters.json"):
+                    name += ".efilters.json"
+                    from pathlib import Path
+                    if Path(name).exists() and QMessageBox.question(
+                            self.window,"Replace preset?",name,defaultButton=QMessageBox.No) != QMessageBox.Yes:
+                        return
+                target = QSaveFile(name)
+                if not target.open(QIODevice.WriteOnly) or target.write(data) != len(data) or not target.commit():
+                    raise OSError(target.errorString())
+                self.window.statusBar().showMessage("Filter preset saved.",5000)
+            else:
+                if self.window.plot.picking_tool.mode is not None:
+                    raise ValueError("Commit or cancel picking before appending filters.")
+                name,_ = QFileDialog.getOpenFileName(self.window,"Append filter preset","",pattern)
+                if name:
+                    recipe = filter_presets.read(name)
+                    self.command(lambda s:s.paste(recipe),"Append filter preset")
+        except (ValueError,OSError) as exc:
+            QMessageBox.warning(self.window,"Filter preset",str(exc))
+
+    def compare(self):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QDialogButtonBox
+        import pyqtgraph as pg
+        from echodzpro.processing import Stack
+        from .viewer import render_frame
+        plot = self.window.plot
+        stack = self.history().current
+        last = next((i for i in reversed(range(len(stack.layers))) if stack.layers[i].visible),None)
+        if last is None:
+            return
+        ranges = plot.getViewBox().viewRange()
+        dialog = QDialog(self.window)
+        dialog.resize(1000,650)
+        dialog.setWindowTitle("Compare — " + self.layer_label(stack.layers[last]))
+        layout = QVBoxLayout(dialog)
+        try:
+            for label,recipe in (("Before",Stack(stack.layers[:last],stack.next_id)),("After",stack)):
+                frame = render_frame(plot.profile,plot.display_geometry,ranges,processing=recipe)
+                if frame is None:
+                    raise ValueError("No samples in this viewport.")
+                layout.addWidget(QLabel(label + (" (reduced preview)" if frame.reduced else "")))
+                view = pg.PlotWidget()
+                layout.addWidget(view)
+                view.hideAxis("bottom")
+                view.hideAxis("left")
+                view.setMouseEnabled(x=False,y=False)
+                view.setMenuEnabled(False)
+                view.hideButtons()
+                view.invertY(True)
+                image = pg.ImageItem(axisOrder="row-major")
+                view.addItem(image)
+                image.setLookupTable(plot.image.lut)
+                image.setImage(-frame.data if plot.seismic_display.reverse_polarity else frame.data,
+                               autoLevels=False,levels=plot.image.levels)
+                image.setRect(QRectF(*frame.rect))
+                view.setRange(xRange=ranges[0],yRange=ranges[1],padding=0)
+            close = QDialogButtonBox(QDialogButtonBox.Close)
+            close.rejected.connect(dialog.reject)
+            layout.addWidget(close)
+            dialog.exec()
+        except (ValueError,RuntimeError,MemoryError) as exc:
+            self.window.statusBar().showMessage(str(exc),10000)
+        finally:
+            dialog.deleteLater()
 
     def command(self,op,label="Edit processing layer"):
         if isinstance(op,str):
