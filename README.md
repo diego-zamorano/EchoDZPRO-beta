@@ -1,4 +1,4 @@
-# EchoDZPRO v0.59 RC1
+# EchoDZPRO v0.59.1 RC2
 
 2D candidate for audit and user acceptance before 3D. ReflexW exports explicitly retain trace header and delay provenance. See docs/auditoria_v0_59.md.
 

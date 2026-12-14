@@ -10,6 +10,10 @@ En Windows con Python 3.13.5 y Qt nativo, las pruebas focalizadas actuales de fu
 
 Los cotejos actuales de RSD y Dickson contra las referencias locales aprobaron otros 10 casos. Los ZIP finales de v0.49 a v0.58 coinciden con sus manifiestos SHA-256. Las pruebas de arranque de una compilación no equivalen a la aceptación de la candidata en un equipo limpio.
 
+Después de empaquetar la candidata se verificó también la exportación y relectura NPZ de tres trazas reordenadas del T14 procesado. Las cabeceras, retardos e identificadores coincidieron con las trazas de entrada y el SHA-256 del archivo de adquisición permaneció sin cambios. La prueba verifica trazabilidad, no el significado físico de los retardos.
+
+La revisión posterior detectó una cabecera SEG-Y propia que podía pasar por externa al dañarse, una lectura de metadatos extendidos mayor que el límite por bloque y una carrera durante el guardado de proyectos. Se corrigieron en desarrollo y pasaron 83 pruebas focalizadas en Windows. En un AD1 local de 104 MB, dos guardados medidos tomaron 0,745 y 0,713 s antes de la revalidación adicional, y 0,870 y 0,893 s después. Esta medición no predice rendimiento en otros equipos o archivos.
+
 ## Aspectos que requieren interpretación prudente
 
 - SideVu de tres bytes conserva la vista histórica de 16 bits. La interpretación física completa de los tres bytes no está validada.
@@ -19,4 +23,4 @@ Los cotejos actuales de RSD y Dickson contra las referencias locales aprobaron o
 - La vista superficial usa vecino más próximo para representar amplitudes y no cambia la matriz de origen. Los filtros espaciales y las deconvoluciones aéreas no están habilitados en v0.58.
 - Los resultados de Smart Picking y filtros frente a datos o referencias concretas no demuestran paridad general ni interpretación geológica.
 
-La regresión acumulada sobre copia fija en Windows, Python 3.13.5 y Qt nativo aprobó 1110 pruebas en 294.61 s. La compilación y la demostración extraída superaron su smoke test. El ejecutable coincidió con el código fuente al decodificar tres RSD y un TXT sísmico, con hashes originales conservados. La candidata no ha sido validada en un equipo limpio distinto ni aceptada por el usuario. No avanzar al visor 3D antes de esa aceptación.
+La regresión acumulada de v0.59 aprobó 1110 pruebas. La nueva copia fija v0.59.1 RC2, con las correcciones de SEG-Y y guardado, aprobó 1114 pruebas en 283.45 s en Windows, Python 3.13.5 y Qt nativo. Su compilación y demostración extraída superaron las pruebas de arranque. La candidata no ha sido validada en un equipo limpio distinto ni aceptada por el usuario. No avanzar al visor 3D antes de esa aceptación.

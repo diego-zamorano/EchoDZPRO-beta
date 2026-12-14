@@ -1,3 +1,7 @@
+# EchoDZPRO v0.59.1 RC2
+
+Reject damaged Echo SEG-Y headers, support large valid extensions and revalidate source identity before project replacement. See docs/auditoria_v0_59.md.
+
 # EchoDZPRO v0.59 RC1 2D audit candidate
 
 Retain ReflexW trace headers and per-trace delays in NPZ; label unapplied delays in PNG and NPZ. See docs/auditoria_v0_59.md.

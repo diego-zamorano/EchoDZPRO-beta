@@ -4,7 +4,7 @@ import pytest
 from echodzpro.readers.seismic_extended import read_extended, reflex_info, canonical, ibm32
 from echodzpro.readers.rsd_project import import_many, import_recording,reopen_rsd
 from echodzpro.readers import InvalidRecording, BudgetExceeded, CancellationToken, Cancelled, default_registry, ByteSource, Format
-from echodzpro.projects import save_project
+from echodzpro.projects import ProjectError, save_project
 
 def reflex(tmp_path,modern=False,processed=False):
     ns,nt=4,3
@@ -59,6 +59,24 @@ def test_reflex_csv_project(tmp_path):
 def test_reflex_wrong_csv(tmp_path):
     p,q=reflex(tmp_path,True,True);csv_file(p.with_suffix(".csv"),2)
     with pytest.raises(InvalidRecording):read_extended(p)
+
+
+def test_project_rejects_late_reflex_companion_change(tmp_path):
+    source, header = reflex(tmp_path, modern=True, processed=True)
+    project = import_recording(source).project
+    target = save_project(project, tmp_path / "previous.echo")
+    before = target.read_bytes()
+
+    def progress(stage, done, total):
+        if done == total - 1:
+            raw = bytearray(header.read_bytes())
+            raw[-1] ^= 1
+            header.write_bytes(raw)
+
+    with pytest.raises(ProjectError, match="SHA-256|changed during save"):
+        save_project(project, target, progress=progress)
+    assert target.read_bytes() == before
+    assert not list(tmp_path.glob(".echo-*.tmp"))
 
 @pytest.mark.parametrize("endian,code,values",[
     (">",1,[0x41100000,0xc1200000,0x40800000,0]),

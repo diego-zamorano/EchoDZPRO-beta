@@ -14,6 +14,7 @@ from echodzpro.domain import Profile, SourceIdentity, TraceKey, Modality
 from echodzpro.domain.identity import index, text
 from echodzpro.picking import PickingCatalog, Horizon, Pick, Role
 from echodzpro.readers import ByteSource, ReaderError, CancellationToken, Cancelled
+from echodzpro.readers.io import stamp
 from .model import Entry, Project
 
 from echodzpro.processing import Stack
@@ -216,19 +217,35 @@ def save_project(project, path, *, token=None, progress=None):
         raise ProjectError("Project file must use .echo extension.")
     if path.is_symlink():
         raise ProjectError("Project destination must not be a symbolic link.")
-    from echodzpro.readers.seismic_extended import STREAMS, metadata as extended_metadata, reflex_info
+    from echodzpro.readers.seismic_extended import (
+        STREAMS, metadata as extended_metadata, reflex_header, reflex_info,
+    )
     checked = {}
+    source_stamps = {}
+    companions = {}
     rows = []
     entries = project.entries
     for index, e in enumerate(entries):
         if progress:
             progress(f"Verifying profile {index + 1} of {len(entries)}...", index, len(entries) + 1)
         token.check()
-        p = verify_source(e.path, e.profile.source.sha256, checked, token)
+        p = Path(e.path).resolve(strict=True)
+        if p not in source_stamps:
+            source_stamps[p] = stamp(p.stat())
+        p = verify_source(p, e.profile.source.sha256, checked, token)
+        stream = e.profile.source.stream
+        seismic_reflex = stream in STREAMS and stream.startswith("reflex:")
+        if e.profile.companion_sha256 is not None or seismic_reflex:
+            header = reflex_header(p)
+            if header is None:
+                raise ProjectError("ReflexW companion header is missing.")
+            if header not in source_stamps:
+                source_stamps[header] = stamp(header.stat())
         if e.profile.companion_sha256 is not None:
             from echodzpro.readers.radar_reflex import radar_info
             if radar_info(p)["header_sha256"] != e.profile.companion_sha256:
                 raise ProjectError("ReflexW radar companion header changed since import.")
+            companions[p] = (header, e.profile.companion_sha256)
         if path.resolve() == p or (path.exists() and path.samefile(p)):
             raise ProjectError("Project cannot overwrite an original recording.")
         try:
@@ -260,8 +277,11 @@ def save_project(project, path, *, token=None, progress=None):
             from echodzpro.readers.bubbles_dat import metadata
             rows[-1]["dat_metadata"]=project._cut_metadata[e.id] if e.id in project._cuts else metadata(e.profile)
         elif e.profile.source.stream in STREAMS:
-            if e.profile.source.stream.startswith("reflex:") and not e.profile.sample_axes[0].reference.endswith(reflex_info(p)["header_sha"]):
-                raise ProjectError("ReflexW companion header changed since import.")
+            if seismic_reflex:
+                header_sha = reflex_info(p)["header_sha"]
+                if not e.profile.sample_axes[0].reference.endswith(header_sha):
+                    raise ProjectError("ReflexW companion header changed since import.")
+                companions[p] = (header, header_sha)
             rows[-1]["dat_metadata"]=project._cut_metadata[e.id] if e.id in project._cuts else extended_metadata(e.profile)
     token.check()
     manifest=dict(format="EchoDZPRO", schema=SCHEMA, active=project.active_id, profiles=rows)
@@ -285,6 +305,22 @@ def save_project(project, path, *, token=None, progress=None):
         with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=".echo-", suffix=".tmp", delete=False) as f:
             tmp = Path(f.name)
             f.write(payload); f.flush(); os.fsync(f.fileno())
+        token.check()
+        rechecked = {}
+        try:
+            for source, digest in checked.items():
+                verify_source(source, digest, rechecked, token)
+            for source, (header, digest) in companions.items():
+                if reflex_header(source) != header:
+                    raise ProjectError("ReflexW companion header changed during save: " + str(header))
+                verify_source(header, digest, rechecked, token)
+            for source, initial_stamp in source_stamps.items():
+                if stamp(source.stat()) != initial_stamp:
+                    raise ProjectError("Source changed during save: " + str(source))
+        except Cancelled:
+            raise
+        except (OSError, ReaderError) as exc:
+            raise ProjectError("Cannot revalidate project sources: " + str(exc)) from exc
         token.check()
         os.replace(tmp, path)
     finally:

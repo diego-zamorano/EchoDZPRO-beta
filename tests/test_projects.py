@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import numpy as np
@@ -62,6 +63,38 @@ def test_save_progress_cancel_before_write(tmp_path, session):
     count = len(session.entries) + 1
     assert events == [(i, count) for i in range(count)]
     assert path.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("change_stage", ["progress", "fsync"])
+def test_save_rejects_late_recording_change(tmp_path, session, monkeypatch, change_stage):
+    path = save_project(session, tmp_path / "project.echo")
+    before = path.read_bytes()
+    source = session.entries[0].path
+    edited(session)
+
+    def change_source():
+        data = source.read_bytes()
+        initial = source.stat()
+        source.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+        os.utime(source, ns=(initial.st_atime_ns, initial.st_mtime_ns))
+
+    def progress(stage, done, total):
+        if change_stage == "progress" and done == total - 1:
+            change_source()
+
+    if change_stage == "fsync":
+        sync = storage.os.fsync
+
+        def change_after_sync(fd):
+            sync(fd)
+            change_source()
+
+        monkeypatch.setattr(storage.os, "fsync", change_after_sync)
+
+    with pytest.raises(ProjectError, match="SHA-256|changed during save"):
+        save_project(session, path, progress=progress)
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob(".echo-*.tmp"))
 
 
 def test_roundtrip(tmp_path,session):

@@ -58,11 +58,29 @@ def test_segy_products(tmp_path,filtered,disk):
         np.testing.assert_equal(q.amplitudes,np.where(p.valid_mask,expected,0))
     with pytest.raises(FileExistsError):export_segy(p,dest)
     b=bytearray(dest.read_bytes())
-    for idx in (3603,-1):
+    for idx in (8,3603,-1):
         b[idx]^=1
         dest.write_bytes(b)
         with pytest.raises(InvalidRecording):read_extended(dest)
         b[idx]^=1
+
+
+def test_segy_extension_exceeds_one_source_block(tmp_path):
+    from echodzpro.readers.io import Limits
+
+    p = data()
+    dest = export_segy(p, tmp_path / "extended.sgy")
+    payload = bytearray(dest.read_bytes())
+    count = struct.unpack_from(">H", payload, 3504)[0]
+    larger_count = Limits().block_bytes // 3200 + 1
+    end = 3600 + 3200 * count
+    struct.pack_into(">H", payload, 3504, larger_count)
+    payload[end:end] = b" " * (3200 * (larger_count - count))
+    dest.write_bytes(payload)
+
+    restored = read_extended(dest)
+    np.testing.assert_array_equal(restored.record_ids, p.record_ids)
+    np.testing.assert_array_equal(restored.valid_mask, p.valid_mask)
 
 
 def test_cancel_segy(tmp_path):

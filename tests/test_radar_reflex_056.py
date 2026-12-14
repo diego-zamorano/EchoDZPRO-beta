@@ -69,7 +69,17 @@ def test_radar_header_and_geometry(tmp_path, modern, processed):
     from echodzpro.projects.storage import ProjectError
     altered = bytearray(raw)
     altered[-1] ^= 1
-    header.write_bytes(altered)
+    before = target.read_bytes()
+
+    def progress(stage, done, total):
+        if done == total - 1:
+            header.write_bytes(altered)
+
+    with pytest.raises(ProjectError, match="SHA-256|changed during save"):
+        save_project(project, target, progress=progress)
+    assert target.read_bytes() == before
+    assert not list(tmp_path.glob(".echo-*.tmp"))
+
     with pytest.raises(ProjectError):
         save_project(project,target)
     with pytest.raises(ProjectError):

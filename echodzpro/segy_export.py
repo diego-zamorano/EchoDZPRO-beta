@@ -1,5 +1,6 @@
 """SEG-Y rev 1, IEEE Float32. Original trace identity and mask in extended text."""
 import base64
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ from .readers.io import CancellationToken, InvalidRecording
 from .spatial import grid
 
 MARKER = b"C01 ECHODZPRO SEG-Y REV 1 | SEISMIC SECTION"
+EXTENSION_LABEL = "EXTENDED TEXT: ECHODZPRO JSON V1."
 LIMIT = 32*1024**2
 
 
@@ -74,7 +76,7 @@ def _headers(ns,dt,measure,payload,info):
            "SOURCE SHA256 "+info["source_sha256"],
            "CRS "+str(info["crs"] or "UNASSIGNED"),
            "NODATA: ZERO IN TRACE DATA. SEE PACKED VALIDITY MASK IN EXTENDED TEXT.",
-           "EXTENDED TEXT: ECHODZPRO JSON V1. TRACE-MAJOR MASK, BIG BIT ORDER.",
+           EXTENSION_LABEL + " TRACE-MAJOR MASK, BIG BIT ORDER.",
            "ORIGINAL RECORD IDS AND EXACT COORDINATES IN EXTENDED TEXT."]
     lines.append("META SHA256 "+hashlib.sha256(payload).hexdigest())
     lines += [""]*(39-len(lines))+["END TEXTUAL HEADER"]
@@ -152,10 +154,15 @@ def export_segy(profile,path,*,stack=None,source_crs=None,token=None,progress=No
 
 def read_extension(src,start,ns,nt,dt,token,*,cache_directory=None,max_profile_bytes=1024**3):
     from .projects.storage import unique
-    if src.read(0,len(MARKER),token=token)!=MARKER:return None
+    if src.read(0,len(MARKER),token=token)!=MARKER:
+        label = f"C08 {EXTENSION_LABEL}".encode("ascii")
+        if src.read(7*80,len(label),token=token)==label:
+            raise InvalidRecording("Invalid EchoDZPRO SEG-Y textual header.")
+        return None
     if not 0<start-3600<=LIMIT+3200:raise InvalidRecording("Missing or oversized extended text.")
     try:
-        text=src.read(3600,start-3600,token=token).rstrip(b" ")
+        with closing(src.blocks(offset=3600,count=start-3600,token=token)) as blocks:
+            text=b"".join(blocks).rstrip(b" ")
         if src.read(9*80+16,64,token=token)!=hashlib.sha256(text).hexdigest().encode("ascii"):
             raise ValueError
         d=json.loads(text.decode("ascii"),object_pairs_hook=unique,
