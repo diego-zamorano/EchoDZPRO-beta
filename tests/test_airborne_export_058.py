@@ -1,6 +1,9 @@
 import csv
 import hashlib
 import json
+import os
+from pathlib import Path
+import struct
 
 import numpy as np
 import pytest
@@ -75,6 +78,68 @@ def test_airborne_cancelled_export_keeps_source(section, tmp_path):
         radar_products.export_radar(p, dest, token=token, progress=lambda *_: token.cancel())
     assert list(tmp_path.iterdir()) == [source]
     assert hashlib.sha256(source.read_bytes()).hexdigest() == p.source.sha256
+
+
+def test_reflexw_section_preserves_delay_metadata(section, tmp_path):
+    _, p = section
+    delays = [447.5, 0., 1367.5]
+    headers = bytearray(154 * p.shape[1])
+    for column, delay in enumerate(delays):
+        struct.pack_into("<ii", headers, column * 154, int(p.record_ids[column]), p.shape[0] - 1)
+        struct.pack_into("<f", headers, column * 154 + 34, delay)
+    reflex = Profile(
+        source=SourceIdentity(p.source.sha256, "air:reflex:99"),
+        modality=p.modality, amplitudes=p.amplitudes, valid_mask=p.valid_mask,
+        record_ids=p.record_ids, amplitude_unit=p.amplitude_unit, sample_axes=p.sample_axes,
+        trace_headers=bytes(headers), companion_sha256="b" * 64,
+    )
+    npz = radar_products.export_radar(reflex, tmp_path / "reflex.npz")
+    with np.load(npz, allow_pickle=False) as product:
+        np.testing.assert_array_equal(product["time_ns"], p.sample_axes[0].values)
+        np.testing.assert_array_equal(product["record_id"], p.record_ids)
+        np.testing.assert_array_equal(product["original"], p.amplitudes)
+        np.testing.assert_array_equal(product["valid"], p.valid_mask)
+        np.testing.assert_array_equal(product["reflexw_delay_ns"], delays)
+        assert product["reflexw_trace_headers"].shape == (3, 154)
+        assert product["reflexw_trace_headers"].tobytes() == headers
+        info = json.loads(product["metadata_json"].item())
+    assert info["companion_sha256"] == reflex.companion_sha256
+    assert info["vertical"].startswith("ReflexW stored sample time")
+    assert info["reflexw_per_trace_delays_applied"] is False
+    assert "No padding interpretation" in info["reflexw_padding"]
+    png = radar_products.export_radar(reflex, tmp_path / "reflex.png", levels=(-16., 32.))
+    with Image.open(png) as image:
+        np.testing.assert_array_equal(np.asarray(image)[..., 3] != 0, p.valid_mask)
+        png_info = json.loads(image.info["EchoDZPRO"])
+    for key in ("vertical", "reflexw_per_trace_delays_applied", "reflexw_padding", "companion_sha256"):
+        assert png_info[key] == info[key]
+
+
+def test_real_processed_reflexw_delays_survive_export(tmp_path):
+    root = os.environ.get("ECHODZPRO_AIR")
+    if not root:
+        pytest.skip("Requires the processed Cipreses T08 recording")
+    from echodzpro.readers.radar_reflex import read_radar
+
+    path = Path(root) / "Cipreses procesados reflex" / "CIPRE_T08_162732.99T"
+    profile = read_radar(path).profile
+    positions = [profile.shape[1] - 1, 0, profile.shape[1] // 2]
+    subset = profile.take_traces(positions)
+    expected_headers = []
+    expected_delays = []
+    with path.open("rb") as stream:
+        for position in positions:
+            stream.seek(position * (154 + 4 * profile.shape[0]))
+            header = stream.read(154)
+            expected_headers.append(header)
+            expected_delays.append(struct.unpack_from("<f", header, 34)[0])
+    assert any(expected_delays)
+    dest = radar_products.export_radar(subset, tmp_path / "t08.npz")
+    with np.load(dest, allow_pickle=False) as product:
+        assert product["reflexw_trace_headers"].tobytes() == b"".join(expected_headers)
+        np.testing.assert_array_equal(product["reflexw_delay_ns"], expected_delays)
+        np.testing.assert_array_equal(product["time_ns"], profile.sample_axes[0].values)
+        np.testing.assert_array_equal(product["record_id"], profile.record_ids[positions])
 
 
 def test_airborne_interpretation_round_trip(section, tmp_path):

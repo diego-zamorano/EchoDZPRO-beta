@@ -68,6 +68,12 @@ def export_radar(p, path, *, stack=None, palette="Grayscale", levels=None, inver
         info.update(navigation_sha256=p.navigation_sha256, companion_sha256=p.companion_sha256,
                     source_crs=p.coordinates.crs if p.coordinates is not None else None,
                     vertical_reference=p.coordinates.vertical_reference if p.coordinates is not None else None)
+    if p.trace_headers is not None:
+        info.update(
+            vertical="ReflexW stored sample time (ns), without per-trace delay, time-zero or velocity correction",
+            reflexw_per_trace_delays_applied=False,
+            reflexw_padding="No padding interpretation applied to the validity mask",
+        )
     if stack is not None:
         stack.validate_profile(p)
 
@@ -100,6 +106,12 @@ def export_radar(p, path, *, stack=None, palette="Grayscale", levels=None, inver
         if suffix == ".npz":
             arrays = dict(original=raw, valid=valid, record_id=p.record_ids,
                           time_ns=instrument_time(p))
+            if p.trace_headers is not None:
+                from .readers.radar_reflex import trace_geometry
+
+                headers = np.frombuffer(p.trace_headers, dtype=np.uint8).reshape(nt, -1)
+                arrays["reflexw_trace_headers"] = headers
+                arrays["reflexw_delay_ns"] = trace_geometry(headers)["delay_ns"]
             if data is not None:
                 arrays.update(processed=data, processed_valid=(processed_valid if airborne else np.isfinite(data)))
             c = p.coordinates

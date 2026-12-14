@@ -1,3 +1,7 @@
+# EchoDZPRO v0.59 RC1 2D audit candidate
+
+Retain ReflexW trace headers and per-trace delays in NPZ; label unapplied delays in PNG and NPZ. See docs/auditoria_v0_59.md.
+
 # EchoDZPRO v0.58 Airborne interpretation
 
 Airborne native-time picking, reversible per-trace radar filters and native-grid exports. See docs/validacion_v0_58.md.

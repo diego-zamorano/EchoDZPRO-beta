@@ -1,14 +1,16 @@
-# EchoDZPRO v0.58
+# EchoDZPRO v0.59 RC1
 
-Airborne radar offers native-time picking, per-trace filters and native-grid PNG/NPZ exports. Spatial filters, deconvolution and correction of individual ReflexW delays remain pending. See docs/validacion_v0_58.md.
+2D candidate for audit and user acceptance before 3D. ReflexW exports explicitly retain trace header and delay provenance. See docs/auditoria_v0_59.md.
 
-Load explicit per-trace surface times from CSV to view an airborne section relative to the surface. This uses a nearest-sample display and does not apply ReflexW delays. See docs/validacion_v0_57_1.md.
+In v0.58, airborne radar supports manual and Smart Picking in instrument time, per-trace filters, and native-grid PNG/NPZ exports. Spatial filters, deconvolution and correction of individual ReflexW delays remain pending. See docs/validacion_v0_58.md for implementation and validation limits.
 
-Attach a verified trace-matched airborne navigation CSV via advanced import or the View menu. The airborne reference calculator uses explicitly supplied values and does not change the image. See docs/validacion_v0_57.md.
+For a surface-relative airborne view, choose View > Load airborne surface CSV. This is a separate CSV from navigation: it requires the `trace,surface_ns` header and supplies instrument-time surface picks per trace. The view uses nearest-sample display and does not apply ReflexW delays. See docs/validacion_v0_57_1.md.
+
+For airborne navigation, choose View > Attach airborne navigation CSV or attach it during Advanced import. This CSV supplies Easting, Northing, elevation and one-based trace number; verify row-to-trace correspondence and CRS/elevation reference yourself. The airborne reference calculator uses explicitly supplied values and does not change the image. See docs/validacion_v0_57.md.
 
 ReflexW airborne radar pairs open with their embedded navigation. When the UTM zone is unknown, compare 18S and 19S on an offline map. Per-trace shifts are retained and are not applied to the displayed time axis. See docs/validacion_v0_56.md.
 
-File > Open File accepts .ad1.bin and .ad2.bin airborne radar channels. The documented San Quintín flight pattern uses 8192 Float32 little-endian samples at 2.5 ns. For other flights, confirm the geometry. Settings > Advanced import allows overrides. Airborne processing and picking are pending. See docs/validacion_v0_55.md.
+As of v0.55, File > Open File accepted .ad1.bin and .ad2.bin airborne radar channels. The documented San Quintín flight pattern uses 8192 Float32 little-endian samples at 2.5 ns; confirm geometry for other flights. Settings > Advanced import allows overrides. Processing and picking were still pending in v0.55 and were added later, in v0.58. See docs/validacion_v0_55.md for the historical scope and docs/validacion_v0_58.md for the later implementation.
 
 Processing > Filter Info opens an interactive library. Info inside a parameter form starts a separate teaching example. Changes in the example never apply to the profile.
 
