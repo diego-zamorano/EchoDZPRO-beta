@@ -7,6 +7,7 @@ class Action:
     label: str
     undo: Callable[[], None] | None = None
     redo: Callable[[], None] | None = None
+    picking: bool = False
 
 class SessionHistory:
     def __init__(self, limit=20):
@@ -16,9 +17,9 @@ class SessionHistory:
         self.cursor=0
     def clear(self):
         self.actions.clear(); self.cursor=0
-    def record(self,label,undo=None,redo=None):
+    def record(self,label,undo=None,redo=None,*,picking=False):
         if (undo is None)!=(redo is None): raise ValueError("Both callbacks required")
-        self.actions=(self.actions[:self.cursor]+[Action(label,undo,redo)])[-self.limit:]
+        self.actions=(self.actions[:self.cursor]+[Action(label,undo,redo,picking)])[-self.limit:]
         self.cursor=len(self.actions)
     @property
     def can_undo(self):
@@ -48,14 +49,18 @@ def record_change(journal,label,history,before,after,*,picking):
     """Delegate to original bounded histories; never undo a different command
     if its snapshot was evicted. References are not copies of amplitudes."""
     if before is after: return
+    def same_state(actual, saved):
+        return actual is saved or (picking and actual._snapshot_identity is saved._snapshot_identity
+                                    and actual.profile.source == saved.profile.source)
+
     def transition(reverse):
         old,new=(after,before) if reverse else (before,after)
         entries=history._undo if reverse else history._redo
-        if history.current is not old or not entries:
+        if not same_state(history.current, old) or not entries:
             raise RuntimeError("This history state is no longer available.")
         expected=(entries[-1].before if reverse else entries[-1].after) if picking else entries[-1]
-        if expected is not new:
+        if not same_state(expected, new):
             raise RuntimeError("This history state was evicted or changed.")
         result=history.undo() if reverse else history.redo()
-        if result is not new: raise RuntimeError("Unexpected history state.")
-    journal.record(label,lambda:transition(True),lambda:transition(False))
+        if not same_state(result, new): raise RuntimeError("Unexpected history state.")
+    journal.record(label,lambda:transition(True),lambda:transition(False),picking=picking)

@@ -11,12 +11,39 @@ from echodzpro.readers.io import Cancelled
 from .icons import tool_icon
 from .qt_filter_form import parameters
 
+
+def check_airborne_processing(window, profile, stack):
+    from .qt_export import ExportDialog
+
+    samples, traces = profile.shape
+    width = max(1, min(32, 1_000_000 // samples))
+    fs = filters1d.sample_rate(profile)
+
+    def job(token, progress):
+        for start in range(0, traces, width):
+            token.check()
+            columns = slice(start, start + width)
+            stack.evaluate(profile.amplitudes[:, columns], profile.valid_mask[:, columns],
+                           fs=fs, records=profile.record_ids[columns], check=token.check)
+            progress(min(start + width, traces), traces)
+
+    dialog = ExportDialog(job, window)
+    dialog.setWindowTitle("Airborne radar processing")
+    dialog.label.setText("Checking processing on native traces...")
+    try:
+        dialog.execute()
+        dialog.worker.token.check()
+    finally:
+        dialog.deleteLater()
+
+
 class ProcessingPanel:
     def __init__(self, widget, layout, window):
         self.widget=widget
         self.window=window
         self.buttons={}
         self.parameter_memory={}
+        self.airborne_parameter_memory={}
         layout.insertStretch(0,1)
         widget.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Maximum)
         widget.setMinimumHeight(0)
@@ -70,6 +97,8 @@ class ProcessingPanel:
             action = target.addAction("Gain (scalar)" if op is Operation.GAIN else str(op),lambda checked=False,o=op:self.add(o))
             if op in PARAMS or op is Operation.GAIN:
                 self.seismic_actions.append(action)
+            if op is Operation.OFFSET:
+                self.offset_action = action
         menu.addSeparator()
         from .qt_filter_info import show_info
         self.info_action=menu.addAction("Filter Info...",lambda:show_info(window))
@@ -197,19 +226,21 @@ class ProcessingPanel:
 
     def enable(self):
         h=self.history(); l=self.selected()
-        if self.profile() is not None and self.profile().modality is Modality.AIRBORNE:
-            h=None
         self.menu.setEnabled(h is not None)
         self.buttons["add"].setEnabled(h is not None)
         p=self.profile()
         seismic=p is not None and p.modality is Modality.SEISMICS
         ground = p is not None and p.modality is Modality.GPR
+        airborne = p is not None and p.modality is Modality.AIRBORNE
         for action in self.radar_actions:
-            action.setVisible(ground)
+            action.setVisible(ground or (airborne and action.text() in radar.AIRBORNE_OPERATIONS))
         for action in self.seismic_actions:
-            action.setVisible(not ground)
-        self.filter_menu.setEnabled(seismic or ground)
-        self.gain_menu.setEnabled(seismic or ground)
+            action.setVisible(not (ground or airborne))
+        self.offset_action.setVisible(not airborne)
+        for menu in (self.spatial_menu, self.horizon_menu, self.qc_menu, self.migration_menu):
+            menu.menuAction().setVisible(not airborne)
+        self.filter_menu.setEnabled(seismic or ground or airborne)
+        self.gain_menu.setEnabled(seismic or ground or airborne)
         self.horizon_menu.setEnabled(seismic)
         self.qc_menu.setEnabled(seismic or ground)
         self.spatial_menu.setEnabled(seismic or ground)
@@ -309,6 +340,10 @@ class ProcessingPanel:
             def checked(s):
                 result=op(s)
                 result.validate_profile(profile)
+                if profile.modality is Modality.AIRBORNE and any(l.visible for l in result.layers):
+                    check_airborne_processing(self.window, profile, result)
+                    if self.profile() is not profile or self.history() is not h:
+                        raise ValueError("Profile changed. Reopen the filter.")
                 if profile.modality is Modality.GPR and any(l.visible for l in result.layers):
                     from .qt_gpr import compute_radar
                     output = compute_radar(self.window,profile,result)
@@ -352,9 +387,14 @@ class ProcessingPanel:
             if target is None:
                 target=history.current.layers[-1].id
                 self.widget.setCurrentRow(0)
-            if op in PARAMS:self.parameter_memory[op]=values
+            if op in PARAMS:self._memory()[op]=values
 
         return publish
+
+    def _memory(self):
+        if self.profile().modality is Modality.AIRBORNE:
+            return self.airborne_parameter_memory
+        return self.parameter_memory
 
     def filter_values(self,op,previous=None):
         if op in migration.PARAMS:
@@ -363,16 +403,20 @@ class ProcessingPanel:
         try:
             p=self.profile();fs=filters1d.sample_rate(p)
             module=radar if op in radar.PARAMS else spatial if op in spatial.PARAMS else gains if op in gains.PARAMS else filters1d
-            initial=self.parameter_memory.get(op,module.defaults(op,fs,p.shape[0])) if previous is None else previous
+            choose_band = p.modality is Modality.AIRBORNE and op in (radar.BAND, radar.BUTTER)
+            defaults = (0., 0., 4 if op == radar.BUTTER else 0.) if choose_band else module.defaults(op,fs,p.shape[0])
+            initial=self._memory().get(op,defaults) if previous is None else previous
             if previous is None:
                 try:module.validate(op,initial,fs,p.shape[0])
-                except ValueError:initial=module.defaults(op,fs,p.shape[0])
+                except ValueError:initial=defaults
             if op==gains.HORIZONTAL:gains.profile_distance(p)
             lo,hi=gains.BOUNDS[op] if op in gains.PARAMS else ((0.,)*len(initial),(1e12,)*len(initial))
             publish=self._publisher(op,previous)
-            return parameters(self.window,op,list(zip(PARAMS[op],initial,lo,hi)),
-                              (f"Interval {1e9/fs:g} ns   |   Nyquist {fs/2e6:g} MHz" if op in radar.PARAMS
-                               else f"Sample rate {fs:g} Hz   |   Nyquist {fs/2:g} Hz"),
+            note = (f"Interval {1e9/fs:g} ns   |   Nyquist {fs/2e6:g} MHz" if op in radar.PARAMS
+                    else f"Sample rate {fs:g} Hz   |   Nyquist {fs/2:g} Hz")
+            if choose_band:
+                note += "\nEnter the low and high frequencies for this acquisition."
+            return parameters(self.window,op,list(zip(PARAMS[op],initial,lo,hi)),note,
                               lambda values:module.validate(op,values,fs,p.shape[0]),on_apply=publish,example_rate=fs)
         except (ValueError,TypeError) as exc:
             self.window.statusBar().showMessage(str(exc),10000)
@@ -485,7 +529,7 @@ class ProcessingPanel:
             value=self.filter_values(op)
             if value is not None:
                 if self.command(lambda s:s.add(op,value),"Add "+str(op)+" layer"):
-                    self.parameter_memory[op]=value
+                    self._memory()[op]=value
                     self.widget.setCurrentRow(0)
             return
         publish=self._publisher(op,None)
@@ -515,7 +559,7 @@ class ProcessingPanel:
         if l.operation in PARAMS:
             value=self.filter_values(l.operation,l.value)
             if value is not None and self.command(lambda s:s.properties(l.id,value=value),"Edit "+str(l.operation)+" layer"):
-                self.parameter_memory[l.operation]=value
+                self._memory()[l.operation]=value
             return
         publish=self._publisher(l.operation,l.value)
         parameters(self.window,l.operation,[("Value",l.value,-1e12,1e12)],on_apply=lambda values:publish(values[0]))

@@ -93,7 +93,7 @@ class PickingTool:
         if self.context is not None and current!=self.context: self.clear()
         g=self.plot.display_geometry
         active=set()
-        if catalog is not None and display_factor(catalog.profile,g) is not None:
+        if catalog is not None and not self.plot.airborne_surface_active and display_factor(catalog.profile,g) is not None:
             p=catalog.profile
             x=g.x.origin+g.x.step*np.arange(p.shape[1])
             factor=display_factor(p,g)
@@ -133,7 +133,8 @@ class PickingTool:
         self.plot.setFocus(); self.plot.setCursor(Qt.CursorShape.CrossCursor)
         self.say({"manual":"Click anchors; Enter commits straight segments; Esc cancels.",
                   "gap":"Click a trace to erase its pick. Esc exits.",
-                  "smart":"Select two or more anchors on the same reflector. Enter to continue. Esc cancels."}[mode])
+                  "smart":"Select two or more anchors on the same reflector. Enter to continue. Esc cancels."}[mode]
+                 + (" Instrument time (ns)." if str(self.plot.profile.modality)=="Airborne radar" else ""))
 
     def click(self,event):
         if self.mode is None or event.button()!=Qt.MouseButton.LeftButton:return
@@ -197,7 +198,7 @@ class PickingTool:
         factor=display_factor(self.plot.profile,self.plot.display_geometry)
         time=axis(self.plot.profile)
         radius = 5.
-        if str(self.plot.profile.modality) == "GPR":
+        if str(self.plot.profile.modality) in ("GPR", "Airborne radar"):
             radius = self.radar_config.radius_ns(self.plot.profile)
             positions, samples = zip(*self.anchors)
             y = np.interp(np.arange(positions[0],positions[-1]+1), positions, time[list(samples)]) / factor
@@ -235,7 +236,7 @@ class PickingTool:
             self.markers.setData(*self._xy(points));self.markers.show()
             if self.mode=="manual":
                 self.pending=manual_segment(p,self.anchors,bottom=self.context[1]==1)
-            elif str(p.modality)=="GPR":
+            elif str(p.modality) in ("GPR", "Airborne radar"):
                 self.say(f"Enter previews the +/-{self.radar_config.radius_ns(p):g} ns band. Enter again accepts.")
                 return
             elif str(p.modality)=="Seismics":
@@ -258,13 +259,13 @@ class PickingTool:
         if repeat:self.start(mode)
 
     def accept(self):
-        if self.mode=="smart" and str(self.plot.profile.modality) in ("Seismics","GPR") and self.pending is None:
+        if self.mode=="smart" and str(self.plot.profile.modality) in ("Seismics","GPR","Airborne radar") and self.pending is None:
             from echodzpro.picking.unified import reflector_segment
             if len(self.anchors)<2:
                 self.say("Select at least two anchors.")
                 return True
             try:
-                radar = str(self.plot.profile.modality) == "GPR"
+                radar = str(self.plot.profile.modality) in ("GPR", "Airborne radar")
                 if radar:
                     from .viewer import sample_grid
                     p = self.plot.profile

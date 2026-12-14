@@ -127,9 +127,11 @@ def test_append_preserves_air_reference(tmp_path):
 
 def test_attach_navigation_to_open_airborne_project(tmp_path):
     from echodzpro.airborne_geometry import AirReference
+    from echodzpro.picking.catalog import Pick
     from echodzpro.projects import save_project
     from echodzpro.projects.storage import fingerprint
     from echodzpro.readers.rsd_project import import_recording, reopen_rsd
+    from echodzpro.ui.session_history import SessionHistory, record_change
 
     data = tmp_path / "flight.ad1.bin"
     np.arange(24, dtype="<f4").tofile(data)
@@ -137,6 +139,15 @@ def test_attach_navigation_to_open_airborne_project(tmp_path):
     project = import_recording(data, dat_options=dict(samples=8, dt_ns=2.5)).project
     entry = project.entries[0]
     history = project.processing_history(entry.id)
+    picking = project.history(entry.id)
+    journal = SessionHistory()
+    empty = picking.current
+    first_key, second_key = (entry.profile.key_at(j) for j in (0, 1))
+    first = picking.apply("First pick", lambda c: c.edit(1, [(first_key, Pick(5.))]))
+    record_change(journal, "First pick", picking, empty, first, picking=True)
+    second = picking.apply("Second pick", lambda c: c.edit(1, [(second_key, Pick(10.))]))
+    record_change(journal, "Second pick", picking, first, second, picking=True)
+    assert journal.undo()
     reference = AirReference(100., .3, "ellipsoidal height")
     project.set_air_reference(entry.id, reference)
     nav = tmp_path / "track.csv"
@@ -152,6 +163,8 @@ def test_attach_navigation_to_open_airborne_project(tmp_path):
     with pytest.raises(Cancelled):
         project.attach_airborne_navigation(entry.id, nav, token=token)
     assert project.entries[0].profile is entry.profile
+    assert picking.current is first and picking.undo_label == "First pick"
+    assert picking.redo_label == "Second pick"
 
     profile = project.attach_airborne_navigation(entry.id, nav)
     assert profile._amplitudes is entry.profile._amplitudes
@@ -160,6 +173,14 @@ def test_attach_navigation_to_open_airborne_project(tmp_path):
     np.testing.assert_array_equal(profile.record_ids, entry.profile.record_ids)
     assert project.active_id == entry.id
     assert project.processing_history(entry.id) is history
+    assert project.history(entry.id) is picking
+    assert project.entries[0].catalog.profile is profile
+    assert picking.current.get(1).picks == first.get(1).picks
+    assert journal.undo() and not picking.current.get(1).picks
+    assert picking.current.profile is profile
+    assert journal.redo() and journal.redo()
+    assert picking.current.profile is profile
+    assert picking.current.get(1).picks == second.get(1).picks
     assert project.air_reference(entry.id) == reference
     assert profile.navigation_sha256 == hashlib.sha256(nav_bytes).hexdigest()
     assert fingerprint(profile) != fingerprint(entry.profile)
@@ -173,6 +194,7 @@ def test_attach_navigation_to_open_airborne_project(tmp_path):
     assert reopened.active_id == entry.id
     assert reopened.air_reference(entry.id) == reference
     assert fingerprint(reopened.entries[0].profile) == fingerprint(profile)
+    assert reopened.entries[0].catalog.get(1).picks == second.get(1).picks
 
 
 def test_prepared_navigation_rejects_cancellation_and_conflicting_commit(tmp_path):
@@ -201,6 +223,53 @@ def test_prepared_navigation_rejects_cancellation_and_conflicting_commit(tmp_pat
     with pytest.raises(ValueError, match="profile changed"):
         project.commit_airborne_navigation(entry.id, competing)
     assert project.entries[0].profile is updated
+
+
+def test_airborne_epick_ignores_only_attached_navigation(tmp_path):
+    import json
+    from echodzpro.domain import Axis, Profile, SourceIdentity
+    from echodzpro.picking.catalog import Pick
+    from echodzpro.picking.files import load_picking, save_picking
+    from echodzpro.projects.storage import fingerprint
+    from echodzpro.readers.rsd_project import import_recording
+
+    data = tmp_path / "flight.ad1.bin"
+    np.arange(24, dtype="<f4").tofile(data)
+    project = import_recording(data, dat_options=dict(samples=8, dt_ns=2.5)).project
+    entry = project.entries[0]
+    original = entry.profile
+    project.history().apply("Pick", lambda c: c.edit(1, [(original.key_at(0), Pick(5.))]))
+    saved = tmp_path / "before.epick"
+    save_picking(project.entries[0].catalog, saved)
+    assert json.loads(saved.read_bytes())["fingerprint"] == fingerprint(original)
+
+    nav = tmp_path / "track.csv"
+    nav.write_text("1,2,3,1\n4,5,6,2\n7,8,9,3\n")
+    updated = project.attach_airborne_navigation(entry.id, nav)
+    expected = project.entries[0].catalog.get(1).picks
+    assert load_picking(updated, saved).get(1).picks == expected
+    post = tmp_path / "after.epick"
+    save_picking(project.entries[0].catalog, post)
+    assert load_picking(original, post).get(1).picks == expected
+    assert load_picking(updated, post).get(1).picks == expected
+
+    legacy = json.loads(post.read_bytes())
+    legacy["fingerprint"] = fingerprint(updated)
+    saved.write_text(json.dumps(legacy))
+    assert load_picking(updated, saved).get(1).picks == expected
+
+    sample_axes = [Axis("two_way_time", original.sample_axes[0].values + 1., "ns")]
+    amplitudes = original.amplitudes + 1.
+    mask = np.ones(original.shape, dtype=bool)
+    mask[0, 0] = False
+    fields = dict(source=original.source, modality=original.modality, amplitudes=original.amplitudes,
+                  amplitude_unit=original.amplitude_unit, valid_mask=original.valid_mask,
+                  record_ids=original.record_ids, sample_axes=original.sample_axes)
+    for change in (dict(source=SourceIdentity("b" * 64, original.source.stream)),
+                   dict(sample_axes=sample_axes), dict(amplitudes=amplitudes), dict(valid_mask=mask)):
+        other = Profile(**(fields | change))
+        with pytest.raises(ValueError, match="another source or geometry"):
+            load_picking(other, post)
 
 
 @pytest.mark.parametrize("overrides", [

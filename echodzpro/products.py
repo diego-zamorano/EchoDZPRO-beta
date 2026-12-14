@@ -129,7 +129,8 @@ def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=No
                   output_crs="EPSG:4326" if suffix==".kmz" else source_crs,
                   missing="Blank CSV fields or NaN. GIS omits points without locations or picks.",
                   vertical="Depth relative to acoustic origin. TWT in ms. SideVu signed slant range.")
-    if p.modality is Modality.GPR:
+    radar = p.modality in (Modality.GPR, Modality.AIRBORNE)
+    if radar:
         from .radar_products import radar_reference
         info.update(radar_reference(p))
     if horizon_id is not None:
@@ -165,7 +166,7 @@ def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=No
         elif suffix==".csv":
             with q.open("w",encoding="utf-8-sig",newline="") as f:
                 writer=csv.writer(f)
-                extra=("vertical","t0_ns","dt_ns") if p.modality is Modality.GPR else ()
+                extra=("vertical","t0_ns","dt_ns") if radar else ()
                 writer.writerow(FIELDS+extra)
                 for r in rows():
                     writer.writerow(r+tuple(info[k] for k in extra))

@@ -13,7 +13,9 @@ def save_picking(catalog,path,*,horizon_id=None):
         h = catalog.get(horizon_id)
         catalog = catalog._copy(horizons=(h,), active_id=h.id)
         kind = "EchoDZPRO horizon"
-    data=encode({"format":kind,"schema":1,"fingerprint":fingerprint(catalog.profile),"catalog":dump_catalog(catalog)})
+    data=encode({"format":kind,"schema":1,
+                 "fingerprint":fingerprint(catalog.profile, include_attached_navigation=False),
+                 "catalog":dump_catalog(catalog)})
     if len(data)>MAX_MANIFEST_BYTES:raise ValueError("Picking file too large.")
     tmp=None
     try:
@@ -27,7 +29,14 @@ def load_picking(profile,path,*,current=None):
     with open(path,"rb") as f:data=f.read(MAX_MANIFEST_BYTES+1)
     if len(data)>MAX_MANIFEST_BYTES:raise ValueError("Picking file too large.")
     obj=json.loads(data,object_pairs_hook=unique,parse_constant=lambda x:(_ for _ in ()).throw(ValueError("Nonfinite JSON")))
-    if not isinstance(obj,dict) or set(obj)!={"format","schema","fingerprint","catalog"} or obj["format"] not in ("EchoDZPRO picking", "EchoDZPRO horizon") or type(obj["schema"]) is not int or obj["schema"]!=1 or obj["fingerprint"]!=fingerprint(profile):raise ValueError("Picking belongs to another source or geometry.")
+    if (not isinstance(obj,dict) or set(obj)!={"format","schema","fingerprint","catalog"}
+            or obj["format"] not in ("EchoDZPRO picking", "EchoDZPRO horizon")
+            or type(obj["schema"]) is not int or obj["schema"]!=1):
+        raise ValueError("Picking belongs to another source or geometry.")
+    if obj["fingerprint"] != fingerprint(profile, include_attached_navigation=False):
+        # Older files may include the exact navigation from the saving profile.
+        if profile.navigation_sha256 is None or obj["fingerprint"] != fingerprint(profile):
+            raise ValueError("Picking belongs to another source or geometry.")
     if obj["format"] == "EchoDZPRO picking":
         return load_catalog(profile,obj["catalog"])
     from .catalog import PickingCatalog

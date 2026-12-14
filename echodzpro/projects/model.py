@@ -29,7 +29,7 @@ class Entry:
         if not isinstance(self.profile, Profile):
             raise TypeError("Expected Profile.")
         self.processing.validate_profile(self.profile)
-        if self.profile.modality in (Modality.SIDEVU,Modality.AIRBORNE):
+        if self.profile.modality is Modality.SIDEVU:
             if self.catalog is not None:
                 raise ValueError(f"{self.profile.modality} cannot contain picking.")
         elif not isinstance(self.catalog, PickingCatalog) or self.catalog.profile is not self.profile:
@@ -54,7 +54,7 @@ class Entry:
 
     @classmethod
     def create(cls, id, path, profile):
-        return cls(id, path, profile, None if profile.modality in (Modality.SIDEVU,Modality.AIRBORNE) else PickingCatalog(profile))
+        return cls(id, path, profile, None if profile.modality is Modality.SIDEVU else PickingCatalog(profile))
 
 
 class Project:
@@ -175,10 +175,16 @@ class Project:
         entry = self._entries.get(id)
         if entry is None or entry.profile is not pending.original:
             raise ValueError("Airborne profile changed during navigation attachment.")
-        updated = replace(entry, profile=pending.updated)
-        pending.token.check()
-        if token is not None and token is not pending.token:
-            token.check()
+        history = self.history(id)
+        catalog = history.current._with_navigation(pending.updated)
+        updated = replace(entry, profile=pending.updated, catalog=catalog)
+
+        def check():
+            pending.token.check()
+            if token is not None and token is not pending.token:
+                token.check()
+
+        history._rebind_navigation(catalog, check=check)
         self._entries[id] = updated
         return updated.profile
 

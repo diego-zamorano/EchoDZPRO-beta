@@ -22,6 +22,77 @@ def _view(profile, surface):
     return AirborneSurfaceView(profile, SurfaceReference(keys[::-1], surface[::-1]))
 
 
+def test_surface_render_applies_native_processing_before_display():
+    from echodzpro.processing import Stack
+    from echodzpro.radar_filters import MANUAL
+    from echodzpro.ui.viewer import TracePreviewCache
+    p=_profile(valid=np.array([[1,1,1,1],[1,0,1,1],[1,1,1,1],[1,1,1,1]],dtype=bool))
+    original=p.amplitudes.tobytes()
+    view=_view(p,[110.,116.,np.nan,104.])
+    baseline=view.render()
+    stack=Stack().add(MANUAL,(3,))
+    stack.validate_profile(p)
+    filtered=view.render(processing=stack,preview_cache=TracePreviewCache())
+    np.testing.assert_allclose(filtered.data,baseline.data*3,equal_nan=True)
+    assert p.amplitudes.tobytes()==original
+    hidden=stack.properties(stack.layers[0].id,visible=False)
+    np.testing.assert_allclose(view.render(processing=hidden).data,baseline.data,equal_nan=True)
+
+
+def test_surface_render_batches_native_traces_and_preserves_cursor(monkeypatch):
+    from echodzpro.filters1d import sample_rate
+    from echodzpro.processing import Stack
+    from echodzpro.radar_filters import BAND, MANUAL
+    from echodzpro.ui.viewer import TracePreviewCache
+
+    ns, nt = 20, 53
+    raw = np.arange(ns * nt, dtype=np.float32).reshape(ns, nt)
+    valid = np.ones_like(raw, dtype=bool)
+    valid[2:5, 0] = False  # The first two valid samples are too short for the band-pass.
+    p = Profile(source=SourceIdentity("1" * 64, "air:ad1"), modality="Airborne radar",
+                amplitudes=raw, valid_mask=valid, record_ids=np.arange(1, nt + 1),
+                amplitude_unit="counts", sample_axes=[Axis("two_way_time", 10. * np.arange(ns), "ns")])
+    surface = np.arange(nt, dtype=float) * 1.25
+    surface[1] = np.nan
+    view = _view(p, surface)
+    stack = Stack().add(BAND, (4, 30, 2)).add(MANUAL, (3,))
+    fs = sample_rate(p)
+    expected = np.column_stack([
+        stack.evaluate(raw[:, j:j + 1], valid[:, j:j + 1], fs=fs)[:, 0]
+        for j in range(nt)
+    ])
+    calls = []
+    evaluate = Stack.evaluate
+
+    def measure(self, data, *args, **kwargs):
+        calls.append(data.shape)
+        return evaluate(self, data, *args, **kwargs)
+
+    monkeypatch.setattr(Stack, "evaluate", measure)
+    cache = TracePreviewCache()
+    frame = view.render(processing=stack, preview_cache=cache)
+    assert calls == [(ns, 48), (ns, 5)]
+    assert np.isnan(frame.data[:, 1]).all()
+    assert np.isfinite(frame.data).any()
+    assert np.isnan(frame.data[7:9, 0]).all()
+    x, y, width, height = frame.rect
+    nr, nc = frame.data.shape
+    for r, c in np.ndindex(frame.data.shape):
+        inspected = view.native_value(x + (c + .5) * width / nc,
+                                      y + (r + .5) * height / nr, frame)
+        if inspected is None:
+            assert np.isnan(frame.data[r, c])
+        else:
+            trace, sample, original, _ = inspected
+            assert trace == frame.trace_indices[c]
+            assert original == raw[sample, trace]
+            np.testing.assert_equal(frame.data[r, c], expected[sample, trace])
+    np.testing.assert_array_equal(view.render(processing=stack, preview_cache=cache).data, frame.data)
+    assert calls == [(ns, 48), (ns, 5)]
+    np.testing.assert_array_equal(p.amplitudes, raw)
+    np.testing.assert_array_equal(p.valid_mask, valid)
+
+
 def test_surface_render_at_integer_fractional_and_missing_offsets():
     p = _profile(valid=np.array([[1, 1, 1, 1], [1, 0, 1, 1],
                                  [1, 1, 1, 1], [1, 1, 1, 1]], dtype=bool))

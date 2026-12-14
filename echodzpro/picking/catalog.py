@@ -1,5 +1,5 @@
 """Immutable, source-keyed horizon snapshots. No interpolation or GUI."""
-from dataclasses import dataclass, replace
+from dataclasses import InitVar, dataclass, field, replace
 from enum import StrEnum
 from types import MappingProxyType
 from numbers import Real
@@ -11,7 +11,7 @@ from echodzpro.domain.identity import index, text
 
 
 def pick_factor(profile, unit):
-    if profile.modality is Modality.GPR:
+    if profile.modality in (Modality.GPR, Modality.AIRBORNE):
         return {"s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1.}[unit]
     return _FACTORS[unit]
 
@@ -33,11 +33,13 @@ class Provenance(StrEnum):
     IMPORTED = "imported"
 
 
-def number(value, label):
+def number(value, label, *, nonnegative=True):
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
         raise TypeError(f"{label} must be a real number.")
     value = float(value)
-    if not math.isfinite(value) or value < 0:
+    if not math.isfinite(value):
+        raise ValueError(f"{label} must be finite.")
+    if nonnegative and value < 0:
         raise ValueError(f"{label} must be finite and nonnegative.")
     return value
 
@@ -47,12 +49,18 @@ class Pick:
     value: float
     provenance: Provenance = Provenance.MANUAL
     uncertainty: float | None = None
+    _signed_time: InitVar[bool] = field(default=False, kw_only=True)
 
-    def __post_init__(self):
-        object.__setattr__(self, "value", number(self.value, "Pick value"))
+    def __post_init__(self, _signed_time):
+        object.__setattr__(self, "value", number(self.value, "Pick value", nonnegative=not _signed_time))
         object.__setattr__(self, "provenance", Provenance(self.provenance))
         if self.uncertainty is not None:
             object.__setattr__(self, "uncertainty", number(self.uncertainty, "Uncertainty"))
+
+    @classmethod
+    def for_profile(cls, profile, value, provenance=Provenance.MANUAL, uncertainty=None):
+        """Construct a pick in the profile's canonical coordinates."""
+        return cls(value, provenance, uncertainty, _signed_time=profile.modality is Modality.AIRBORNE)
 
 
 _PALETTE = ("#00B9D6", "#F09A24", "#D94E9A", "#44B865", "#9064DF", "#E24E4E", "#337DC9", "#C3AD24")
@@ -101,7 +109,7 @@ def _new_horizon(id, name, role):
 class PickingCatalog:
     """Catalog bound to one original Profile; edits return a new snapshot.
 
-    Canonical coordinates: instrument time ns for GPR; TWT ms for seismic; depth m for RSD. Uncertainty
+    Canonical coordinates: instrument time ns for radar; TWT ms for seismic; depth m for RSD. Uncertainty
     uses the same units. None erases a point; absent points project as NaN.
     """
     profile: Profile
@@ -115,13 +123,15 @@ class PickingCatalog:
     _axis: tuple
     _known: tuple
     _indices: tuple
+    _snapshot_identity: object
 
     def __init__(self, profile):
         if not isinstance(profile, Profile):
             raise TypeError("Expected Profile.")
-        if profile.modality in (Modality.SIDEVU,Modality.AIRBORNE):
+        if profile.modality is Modality.SIDEVU:
             raise PickingDisabled(f"Picking is disabled in {profile.modality}.")
-        timed = profile.modality in (Modality.SEISMICS, Modality.GPR)
+        radar = profile.modality in (Modality.GPR, Modality.AIRBORNE)
+        timed = radar or profile.modality is Modality.SEISMICS
         kind = AxisKind.TWO_WAY_TIME if timed else AxisKind.DEPTH
         axes = [a for a in profile.sample_axes if a.kind is kind]
         if not axes and profile.ping_depth is None:
@@ -133,7 +143,9 @@ class PickingCatalog:
             raise ValueError("Picking axis conversion overflow.")
         ix = np.flatnonzero(np.isfinite(vals))
         known = vals[ix]
-        if not len(ix) or np.any(known < 0):
+        if not len(ix):
+            raise ValueError("Picking requires known coordinates.")
+        if profile.modality is not Modality.AIRBORNE and np.any(known < 0):
             raise ValueError("Picking requires nonnegative known coordinates.")
         if len(known) > 1 and known[0] > known[-1]:
             ix, known = ix[::-1], known[::-1]
@@ -141,16 +153,25 @@ class PickingCatalog:
             raise ValueError("Picking axis loses precision during conversion.")
         role = Role.HORIZON if timed else Role.BATHYMETRY
         for name, value in dict(profile=profile, horizons=(_new_horizon(1, "Horizon 1" if timed else "Bottom", role),),
-                                active_id=1, next_id=2, revision=0, unit="ns" if profile.modality is Modality.GPR else "ms" if timed else "m",
+                                active_id=1, next_id=2, revision=0, unit="ns" if radar else "ms" if timed else "m",
                                 _axis_kind=kind, _axis_reference=axis.reference if axis is not None else "per-ping acoustic range",
-                                _axis=tuple(vals), _known=tuple(known), _indices=tuple(map(int,ix))).items():
+                                _axis=tuple(vals), _known=tuple(known), _indices=tuple(map(int,ix)),
+                                _snapshot_identity=object()).items():
             object.__setattr__(self, name, value)
 
     def _copy(self, **changes):
+        changes.setdefault("_snapshot_identity", object())
         new = object.__new__(type(self))
         for name in self.__slots__:
             object.__setattr__(new, name, changes.get(name, getattr(self, name)))
         return new
+
+    def _with_navigation(self, profile):
+        if (self.profile.modality is not Modality.AIRBORNE
+                or profile.modality is not self.profile.modality
+                or profile.source != self.profile.source):
+            raise ValueError("Navigation must retain the original airborne source.")
+        return self._copy(profile=profile, _snapshot_identity=self._snapshot_identity)
 
     def get(self, id):
         id = index(id, "Horizon ID")

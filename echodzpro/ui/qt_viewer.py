@@ -196,7 +196,8 @@ class ProfilePlot(pg.PlotWidget):
 
     def _frame_for(self, viewport=None):
         if self._surface_view is not None:
-            return self._surface_view.render(viewport)
+            return self._surface_view.render(viewport,processing=self.processing,
+                                             preview_cache=self._preview_cache)
         if self.pair is not None:
             return self.pair.frame(viewport, processing=self.processing)
         return render_frame(self.profile, self.display_geometry, viewport,

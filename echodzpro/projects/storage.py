@@ -51,7 +51,7 @@ def encode(obj):
     return json.dumps(obj, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def fingerprint(p):
+def fingerprint(p, *, include_attached_navigation=True):
     """Detect geometry, identity, validity, or amplitude changes in a reloaded profile."""
     h = hashlib.sha256()
     def put(x):
@@ -76,7 +76,8 @@ def fingerprint(p):
         for a in axes:
             put([a.kind, a.unit, a.reference])
             arr(a.values)
-    c = p.coordinates
+    has_attached_navigation = p.navigation_sha256 is not None
+    c = p.coordinates if include_attached_navigation or not has_attached_navigation else None
     put(c is not None)
     if c is not None:
         put([c.x_unit, c.y_unit, c.crs, c.z_unit, c.vertical_reference])
@@ -89,7 +90,7 @@ def fingerprint(p):
     if p.trace_headers is not None:
         put(["reflex-radar-headers-v1",p.companion_sha256])
         h.update(p.trace_headers)
-    if p.navigation_sha256 is not None:
+    if include_attached_navigation and has_attached_navigation:
         put(["airborne-navigation-v1",p.navigation_sha256])
     return h.hexdigest()
 
@@ -106,14 +107,15 @@ def dump_catalog(c):
 
 
 def load_catalog(profile, obj, *, legacy_radar=False):
-    if legacy_radar and profile.modality is Modality.GPR and obj is None:
+    if legacy_radar and profile.modality in (Modality.GPR, Modality.AIRBORNE) and obj is None:
         return PickingCatalog(profile)
-    if profile.modality in (Modality.SIDEVU,Modality.AIRBORNE):
+    if profile.modality is Modality.SIDEVU:
         if obj is not None:
             raise ProjectError(f"{profile.modality} cannot contain picking.")
         return None
     fields(obj,"active","next_id","revision","unit","horizons")
     base = PickingCatalog(profile)
+    protected_bottom = base.horizons[0].protected
     if obj["unit"] != base.unit or not isinstance(obj["horizons"], list) or not obj["horizons"]:
         raise ProjectError("Invalid catalog unit or empty horizons.")
     horizons = []
@@ -123,7 +125,7 @@ def load_catalog(profile, obj, *, legacy_radar=False):
         fields(row,"id","name","color","role","visible","locked","data_revision","picks")
         id = index(row["id"], "Horizon ID")
         role = Role(row["role"])
-        expected = Role.BATHYMETRY if id == 1 and profile.modality not in (Modality.SEISMICS, Modality.GPR) else Role.HORIZON
+        expected = Role.BATHYMETRY if id == 1 and protected_bottom else Role.HORIZON
         if id <= last or role is not expected:
             raise ProjectError("Invalid horizon ID order or role.")
         last = id
@@ -143,7 +145,7 @@ def load_catalog(profile, obj, *, legacy_radar=False):
             if not isinstance(pick, list) or len(pick) != 4:
                 raise ProjectError("Invalid pick record.")
             record, value, prov, uncertainty = pick
-            edits.append((TraceKey(profile.source, record), Pick(value, prov, uncertainty)))
+            edits.append((TraceKey(profile.source, record), Pick.for_profile(profile, value, prov, uncertainty)))
         temp = temp.edit_bottom(edits) if role is Role.BATHYMETRY else temp.edit(id, edits)
         temp = temp.properties(id, locked=row["locked"])
         from echodzpro.picking.catalog import distinct_color
@@ -151,7 +153,7 @@ def load_catalog(profile, obj, *, legacy_radar=False):
         horizons.append(replace(temp.get(id), color=color, data_revision=data_revision))
     active, next_id = index(obj["active"]), index(obj["next_id"])
     ids = {h.id for h in horizons}
-    if active not in ids or next_id <= last or (profile.modality not in (Modality.SEISMICS, Modality.GPR) and 1 not in ids):
+    if active not in ids or next_id <= last or (protected_bottom and 1 not in ids):
         raise ProjectError("Invalid catalog identifiers.")
     return base._copy(horizons=tuple(horizons), active_id=active, next_id=next_id, revision=revision)
 

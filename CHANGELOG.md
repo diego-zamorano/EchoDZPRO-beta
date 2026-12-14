@@ -1,3 +1,7 @@
+# EchoDZPRO v0.58 Airborne interpretation
+
+Airborne native-time picking, reversible per-trace radar filters and native-grid exports. See docs/validacion_v0_58.md.
+
 # EchoDZPRO v0.57.1 Surface-relative airborne view
 
 Import explicit per-trace surface picks, preserve them in projects and switch between instrument and surface-relative displays. See docs/validacion_v0_57_1.md.

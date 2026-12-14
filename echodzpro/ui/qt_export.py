@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QProgressBar,QPushButto
 from echodzpro.exports import export_profile_png,export_track,project_sidevu,export_plan
 from echodzpro.readers.io import CancellationToken,Cancelled
 from echodzpro.domain import Modality
+from echodzpro.radar_products import RADAR_LABELS, export_radar
 
 class ExportWorker(QThread):
     progress=Signal(int)
@@ -26,10 +27,20 @@ class ExportDialog(QDialog):
         if self.worker.error is not None:raise self.worker.error
         return self.worker.result
 
+def _export_source_reference(window, p):
+    c = p.coordinates
+    if c is None:
+        return None
+    if p.modality is Modality.AIRBORNE:
+        from .coordinate_settings import key
+        if c.crs or not window.track_plot.map_settings.contains(key(p)):
+            return c.crs
+    return window.track_plot.source_reference(p)
+
+
 def _crs(window,p):
     if p.coordinates is None:raise ValueError('No coordinates.')
-    if p.coordinates.crs:return p.coordinates.crs
-    s=window.track_plot.source_reference(p)
+    s=_export_source_reference(window,p)
     if s:return s
     s,ok=QInputDialog.getText(window,'Source CRS','No source CRS assigned. Enter a verified horizontal CRS for this export only:')
     if not ok or not s.strip():raise Cancelled('No source CRS supplied.')
@@ -55,18 +66,23 @@ def export_active(window):
         kinds.append("Filtered SEG-Y")
     kinds+=["GPS Shapefile bundle (ZIP)","GPS KMZ",*products]
     if p.modality==Modality.SIDEVU:kinds+=['SideVu plan PNG','SideVu plan GeoTIFF','SideVu plan KMZ']
-    if p.modality == Modality.GPR:
-        kinds = ["GPR PNG (native grid)", "GPR arrays (NPZ)", *kinds[1:]]
-    title = "Export GPR" if p.modality == Modality.GPR else "Export seismic" if seismic else "Export RSD"
+    radar_label = RADAR_LABELS.get(p.modality)
+    native_products = ({f"{radar_label} PNG (native grid)": ".png",
+                        f"{radar_label} arrays (NPZ)": ".npz"} if radar_label else {})
+    if native_products:
+        kinds = [*native_products, *kinds[1:]]
+    title = f"Export {radar_label}" if radar_label else "Export seismic" if seismic else "Export RSD"
     kind,ok=QInputDialog.getItem(window,title,'Product:',kinds,0,False)
     if not ok:return
     try:
         pal=window.plot._palette;levels=window.plot._levels;inverse=window.plot._palette_inverse
-        from echodzpro.rsd_crs import effective_rsd_crs, is_rsd
-        source=window.track_plot.source_reference(p)
+        from echodzpro.rsd_crs import is_rsd
+        source=_export_source_reference(window,p)
         origin=("project RSD "+window.session.project.rsd_crs_origin
                 if source and is_rsd(p) and p.coordinates.crs is None else None)
-        if source and p.coordinates and not p.coordinates.crs and not is_rsd(p):
+        if source and p.modality is Modality.AIRBORNE and not p.coordinates.crs:
+            origin="explicit profile settings"
+        elif source and p.coordinates and not p.coordinates.crs and not is_rsd(p):
             origin="profile settings or WGS 84 default"
         target=None;catalog=None;resolution=.25;depth_grid=None
         marks=window.plot.annotation_tool.marks()
@@ -96,7 +112,7 @@ def export_active(window):
                 "extended text. External readers ignoring the mask will see zeros.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel)!=QMessageBox.StandardButton.Yes:return
-        ext={**products,"GPR PNG (native grid)":".png","GPR arrays (NPZ)":".npz","Seismic PNG (native grid)":".png","Original SEG-Y":".sgy","Filtered SEG-Y":".sgy",'Acoustic display PNG':'.png','GPS Shapefile bundle (ZIP)':'.zip','GPS KMZ':'.kmz','SideVu plan PNG':'.png','SideVu plan GeoTIFF':'.tif','SideVu plan KMZ':'.kmz'}[kind]
+        ext={**products,**native_products,"Seismic PNG (native grid)":".png","Original SEG-Y":".sgy","Filtered SEG-Y":".sgy",'Acoustic display PNG':'.png','GPS Shapefile bundle (ZIP)':'.zip','GPS KMZ':'.kmz','SideVu plan PNG':'.png','SideVu plan GeoTIFF':'.tif','SideVu plan KMZ':'.kmz'}[kind]
         suggested=e.path.with_name(e.path.stem+'_'+p.source.stream.replace(':','_')+('_plan' if kind.startswith('SideVu plan') else '_gps' if kind.startswith('GPS') else '_interpretation' if kind in products else '_filtered' if kind=='Filtered SEG-Y' else '_original' if kind=='Original SEG-Y' else '')+ext)
         path,ok=QFileDialog.getSaveFileName(window,'Export to new file',str(suggested),f'{ext[1:].upper()} (*{ext})')
         if not path:return
@@ -104,8 +120,7 @@ def export_active(window):
         if not Path(path).suffix:path+=ext
         if Path(path).suffix.lower()!=ext:raise ValueError('Output filename extension does not match product.')
         def job(token,progress):
-            if kind.startswith("GPR "):
-                from echodzpro.radar_products import export_radar
+            if kind in native_products:
                 return export_radar(p,path,stack=e.processing,palette=pal,levels=levels,inverse=inverse,
                                     token=token,progress=progress)
             if kind in products:

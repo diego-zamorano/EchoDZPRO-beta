@@ -29,7 +29,7 @@ PARAMS = {
 WINDOWS = {"Dewow", "Mean Time", "Median Time"}
 
 def sample_rate(profile):
-    if profile.modality not in (Modality.SEISMICS,Modality.GPR):
+    if profile.modality not in (Modality.SEISMICS,Modality.GPR,Modality.AIRBORNE):
         raise ValueError("1D time filters require a seismic or radar profile with a calibrated time axis.")
     axis=next((a for a in profile.sample_axes if a.kind==AxisKind.TWO_WAY_TIME),None)
     if axis is None or profile.shape[0]<2:

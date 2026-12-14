@@ -1,4 +1,6 @@
-# EchoDZPRO v0.57.1
+# EchoDZPRO v0.58
+
+Airborne radar offers native-time picking, per-trace filters and native-grid PNG/NPZ exports. Spatial filters, deconvolution and correction of individual ReflexW delays remain pending. See docs/validacion_v0_58.md.
 
 Load explicit per-trace surface times from CSV to view an airborne section relative to the surface. This uses a nearest-sample display and does not apply ReflexW delays. See docs/validacion_v0_57_1.md.
 

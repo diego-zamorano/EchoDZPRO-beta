@@ -411,11 +411,19 @@ class MainWindow(QMainWindow):
         draft = self.plot.picking_tool.anchor_history
         for op in ("undo", "redo"):
             enabled = bool(draft[op]) if any(draft.values()) else getattr(self.history, "can_" + op)
+            if enabled and self.plot.airborne_surface_active and not any(draft.values()):
+                index=self.history.cursor-1 if op=="undo" else self.history.cursor
+                enabled=not self.history.actions[index].picking
             self.actions[op].setEnabled(enabled)
 
     def _history_step(self,op):
         if self.plot.picking_tool.anchor_step(op):
             return
+        if self.plot.airborne_surface_active:
+            index=self.history.cursor-1 if op=="undo" else self.history.cursor
+            if 0<=index<len(self.history.actions) and self.history.actions[index].picking:
+                self.statusBar().showMessage("Picking history is unavailable in surface-relative view.",10000)
+                return
         try:
             if getattr(self.history,op)():
                 self._dirty=True
@@ -429,8 +437,13 @@ class MainWindow(QMainWindow):
     def _history_jump(self,item):
         before=self.history.cursor
         error=None
+        target=self.history_list.row(item)+1
+        if self.plot.airborne_surface_active and any(a.picking for a in self.history.actions[min(before,target):max(before,target)]):
+            self._history_refresh()
+            self.statusBar().showMessage("Picking history is unavailable in surface-relative view.",10000)
+            return
         try:
-            self.history.move_to(self.history_list.row(item)+1)
+            self.history.move_to(target)
         except RuntimeError as exc:
             error=str(exc)
         if self.history.cursor!=before:
@@ -680,6 +693,7 @@ class MainWindow(QMainWindow):
             self._sync_surface_reference()
             self._refresh_actions()
             self._sync_annotation_view()
+            self.plot.picking_tool.refresh(self.session.active.catalog if self.session.active else None)
         except Exception as exc:
             with QSignalBlocker(self.actions["show_surface_relative"]):
                 self.actions["show_surface_relative"].setChecked(not checked)
@@ -1263,7 +1277,7 @@ class MainWindow(QMainWindow):
 
     def _picking_context(self):
         e=self.session.active; h=self.session.selected_horizon
-        if not e or not h or h.locked or not h.visible:return None
+        if not e or not h or h.locked or not h.visible or self.plot.airborne_surface_active:return None
         from .viewer import geometry
         from echodzpro.picking.unified import display_factor
         if display_factor(e.profile,geometry(e.profile)) is None:return None
@@ -1280,7 +1294,7 @@ class MainWindow(QMainWindow):
 
     def pick_settings(self):
         from dataclasses import replace
-        if self.session.active is not None and str(self.session.active.profile.modality) == "GPR":
+        if self.session.active is not None and str(self.session.active.profile.modality) in ("GPR", "Airborne radar"):
             from .qt_filter_form import parameters
             tool = self.plot.picking_tool
             c = tool.radar_config
@@ -1376,6 +1390,9 @@ class MainWindow(QMainWindow):
         self.actions["multiples"].setEnabled(seismic and active.catalog is not None)
         surface_view=bool(airborne and self.actions["show_surface_relative"].isChecked()
                           and self.session.project and self.session.project.surface_reference(active.id))
+        if surface_view:
+            for key in ("add", "delete", "rename", "color", "visibility", "lock", "load_picking"):
+                self.actions[key].setEnabled(False)
         self.actions["clear_annotations"].setEnabled(p is not None and not surface_view)
         self.actions["measure_ab"].setEnabled(metric or seismic)
         self.actions["measure_depth"].setEnabled((metric and not side) or seismic)
@@ -1384,8 +1401,8 @@ class MainWindow(QMainWindow):
         for key in ("brush","annotation_erase","poi","waypoint"):self.actions[key].setEnabled(p is not None and not surface_view)
         self.actions["capture"].setEnabled(p is not None)
         for key in ("save_picking","load_picking","export_picking"):
-            self.actions[key].setEnabled(active is not None and active.catalog is not None)
-        self.actions["export"].setEnabled(p is not None and not p.source.stream.startswith("air:"))
+            self.actions[key].setEnabled(active is not None and active.catalog is not None and (key != "load_picking" or not surface_view))
+        self.actions["export"].setEnabled(p is not None)
         project=self.session.project
         self.actions["settings"].setEnabled(project is not None and project.has_rsd)
         from echodzpro.rsd_crs import effective_rsd_crs
@@ -1398,8 +1415,8 @@ class MainWindow(QMainWindow):
         self.actions["pick_auto"].setEnabled(context is not None and context[1]==1 and metric and not side)
         if self.plot.picking_tool.context is not None and self.plot.picking_tool.context!=context:
             self.plot.picking_tool.clear()
-        self.horizons.setEnabled(c.picking)
-        self.picking_group.setEnabled(c.picking)
+        self.horizons.setEnabled(c.picking and not surface_view)
+        self.picking_group.setEnabled(c.picking and not surface_view)
 
     def refresh(self):
         active=self.session.active

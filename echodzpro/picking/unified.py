@@ -9,6 +9,9 @@ from echodzpro.domain.identity import index
 from .catalog import Pick, Provenance, _FACTORS, pick_factor
 from . import rsd
 
+_RADAR = (Modality.GPR, Modality.AIRBORNE)
+_TIME = (Modality.SEISMICS, *_RADAR)
+
 @dataclass(frozen=True, slots=True)
 class SeismicDetection:
     corridor_ms: float = 10.
@@ -47,7 +50,7 @@ def display_factor(p,g):
     """Canonical pick units per displayed coordinate; reject index fallback."""
     if g is None or g.side or p.modality is Modality.SIDEVU:return None
     label=g.y.label
-    if p.modality in (Modality.SEISMICS, Modality.GPR):
+    if p.modality in _TIME:
         if not label.startswith("TWT ("):return None
     elif not label.startswith(("Acoustic range (","Depth (")):return None
     unit = label.rsplit("(",1)[-1].rstrip(")")
@@ -55,16 +58,17 @@ def display_factor(p,g):
 
 def axis(p):
     a=next((a for a in p.sample_axes if a.kind is AxisKind.TWO_WAY_TIME),None)
-    if p.modality not in (Modality.SEISMICS, Modality.GPR) or a is None:raise ValueError("A calibrated vertical TWT axis is required.")
+    if p.modality not in _TIME or a is None:raise ValueError("A calibrated vertical TWT axis is required.")
     return a.values.astype(float)*pick_factor(p, a.unit)
 
 def native_pick(p,j,i):
-    if p.modality not in (Modality.SEISMICS, Modality.GPR):return rsd.native_pick(p,j,i)
+    if p.modality not in _TIME:return rsd.native_pick(p,j,i)
     j,i=index(j,"Trace position"),index(i,"Sample position")
     d=axis(p)
-    if j>=p.shape[1] or i>=len(d) or not p.valid_mask[i,j] or not np.isfinite(d[i]) or d[i]<0:
+    if (j>=p.shape[1] or i>=len(d) or not p.valid_mask[i,j] or not np.isfinite(d[i])
+            or (d[i]<0 and p.modality is not Modality.AIRBORNE)):
         raise ValueError("Select a valid native sample.")
-    return p.key_at(j),Pick(float(d[i]))
+    return p.key_at(j),Pick.for_profile(p,float(d[i]))
 
 def _anchors(p,anchors,max_traces,max_cells):
     points={}
@@ -77,9 +81,9 @@ def _anchors(p,anchors,max_traces,max_cells):
     if n>max_traces or n*p.shape[0]>max_cells:raise ValueError("Picking interval too large; choose closer anchors.")
     return js,points
 
-def _supported(d,mask,j,v):
+def _supported(d,mask,j,v,*,signed_time=False):
     # Use original adjacent samples, never bridge an invalid axis coordinate.
-    if not np.isfinite(v) or v<0:return False
+    if not np.isfinite(v) or (v<0 and not signed_time):return False
     if len(d)>1 and d[0]>d[-1]:d,mask=d[::-1],mask[::-1,:]
     if not np.isfinite(d).all():return False
     k=int(np.searchsorted(d,v))
@@ -87,14 +91,15 @@ def _supported(d,mask,j,v):
     return bool(0<k<len(d) and mask[k-1,j] and mask[k,j])
 
 def manual_segment(p,anchors,*,bottom=False,max_traces=4000,max_cells=16_000_000):
-    if p.modality not in (Modality.SEISMICS, Modality.GPR):
+    if p.modality not in _TIME:
         return rsd.manual_segment(p,anchors,bottom=bottom,max_traces=min(max_traces,2000),max_cells=min(max_cells,4_000_000))
     js,points=_anchors(p,anchors,max_traces,max_cells)
     if len(js)==1:return ((p.key_at(js[0]),points[js[0]][1]),)
     cols=np.arange(js[0],js[-1]+1);d=axis(p);mask=p.valid_mask
     guide=np.interp(cols,js,[points[j][1].value for j in js])
     return tuple((p.key_at(int(j)),points[j][1] if j in points else
-                  Pick(float(v),Provenance.INTERPOLATED) if _supported(d,mask,j,v) else None)
+                  Pick.for_profile(p,float(v),Provenance.INTERPOLATED)
+                  if _supported(d,mask,j,v,signed_time=p.modality is Modality.AIRBORNE) else None)
                  for j,v in zip(cols,guide))
 
 def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cells=16_000_000):
@@ -104,7 +109,7 @@ def seismic_smart(p,anchors,*,config=SeismicDetection(),max_traces=4000,max_cell
 
 
 def radar_smart(p, anchors, *, config=RadarDetection(), read_columns=None):
-    if p.modality is not Modality.GPR:
+    if p.modality not in _RADAR:
         raise ValueError("Radar tracking requires a radar profile.")
     return _waveform_smart(p, anchors, config, config.radius_ns(p), 4000, 16_000_000, read_columns)
 
@@ -168,7 +173,7 @@ def _waveform_smart(p, anchors, config, radius, max_traces, max_cells, read_colu
     # Transitions penalize changes in deviation from the anchor guide.
     scale=max(step,radius/8)
     breaks = np.diff(valid)>1
-    if p.modality is Modality.GPR:
+    if p.modality in _RADAR:
         breaks |= np.diff(p.record_ids[cols[valid]]) != 1
     runs = np.split(valid, np.flatnonzero(breaks)+1)
     for run in runs:
@@ -193,19 +198,21 @@ def _waveform_smart(p, anchors, config, radius, max_traces, max_cells, read_colu
             if j in points:continue
             lo=max(raw[i]-2*step,guide[i]-radius);hi=min(raw[i]+2*step,guide[i]+radius)
             v=float(np.clip(sm[q],lo,hi))
-            if _supported(d,mask,j,v) and (block is None or _supported(d,np.isfinite(block[:,i:i+1]),0,v)):
+            signed_time = p.modality is Modality.AIRBORNE
+            if _supported(d,mask,j,v,signed_time=signed_time) and (block is None or _supported(
+                    d,np.isfinite(block[:,i:i+1]),0,v,signed_time=signed_time)):
                 out[i]=v
     return tuple((p.key_at(int(j)),points[j][1] if j in points else
-                  Pick(float(v),Provenance.SMART) if np.isfinite(v) else None)
+                  Pick.for_profile(p,float(v),Provenance.SMART) if np.isfinite(v) else None)
                  for j,v in zip(cols,out))
 
 def smart_anchors(p,anchors,*,sonar_config=rsd.Detection(),seismic_config=SeismicDetection()):
     if p.modality is Modality.SEISMICS:return seismic_smart(p,anchors,config=seismic_config)
-    if p.modality is Modality.GPR:return radar_smart(p,anchors)
+    if p.modality in _RADAR:return radar_smart(p,anchors)
     return rsd.smart_anchors(p,anchors,config=sonar_config)
 
 def apply_updates(catalog,horizon,updates):
-    if catalog.profile.modality in (Modality.SEISMICS, Modality.GPR):return catalog.edit(horizon,updates)
+    if catalog.profile.modality in _TIME:return catalog.edit(horizon,updates)
     return rsd.apply_updates(catalog,horizon,updates)
 
 
@@ -236,6 +243,6 @@ def reflector_segment(p,anchors,config,stack=None):
             pick=points[j][1]
         elif (_supported(d,mask,j,value) and _supported(d,np.isfinite(samples[:,index:index+1]),0,value)
               and np.any(np.nan_to_num(samples[:,index]))):
-            pick=Pick(value,Provenance.INTERPOLATED if weak[index] else Provenance.SMART)
+            pick=Pick.for_profile(p,value,Provenance.INTERPOLATED if weak[index] else Provenance.SMART)
         updates.append((p.key_at(int(j)),pick))
     return tuple(updates)

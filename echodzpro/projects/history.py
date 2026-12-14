@@ -1,5 +1,5 @@
 """Per-profile reversible commands. No Qt dependency."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from echodzpro.picking import PickingCatalog
 from echodzpro.domain.identity import index, text
 import sys
@@ -50,6 +50,21 @@ class History:
     def _idle(self):
         if self._busy:
             raise RuntimeError("Reentrant history operation.")
+
+    def _rebind_navigation(self, catalog, *, check):
+        """Keep the command history when the original trace grid gains navigation."""
+        self._idle()
+        rebound = {self._current: catalog}
+
+        def rebind(snapshot):
+            if snapshot not in rebound:
+                rebound[snapshot] = snapshot._with_navigation(catalog.profile)
+            return rebound[snapshot]
+
+        undo = [replace(c, before=rebind(c.before), after=rebind(c.after)) for c in self._undo]
+        redo = [replace(c, before=rebind(c.before), after=rebind(c.after)) for c in self._redo]
+        check()
+        self._undo, self._redo, self._current = undo, redo, catalog
 
     def apply(self, label, operation):
         self._idle()

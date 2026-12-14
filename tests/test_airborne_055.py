@@ -64,7 +64,9 @@ def test_air_project(tmp_path):
     saved=save_project(project,tmp_path/"flight.echo")
     new=reopen_rsd(saved,mixed=True).project
     for a,b in zip(project.entries,new.entries,strict=True):
-        assert a.id==b.id and a.profile.source==b.profile.source and b.catalog is None
+        assert a.id==b.id and a.profile.source==b.profile.source
+        assert b.catalog.profile is b.profile and b.catalog.unit == "ns"
+        assert not b.catalog.horizons[0].protected and not b.catalog.horizons[0].picks
         np.testing.assert_array_equal(a.profile.amplitudes,b.profile.amplitudes)
 
 
@@ -94,8 +96,8 @@ def test_windows_air(tmp_path,qtbot,monkeypatch):
         assert w.plot.display_geometry.y.label=="TWT (ns)"
         assert not w.track_plot.tiles.enabled
         assert w.actions["save_project"].isEnabled()
-        assert not w.actions["pick_smart"].isEnabled()
-        assert not w.processing_panel.menu.isEnabled()
+        assert w.actions["pick_smart"].isEnabled()
+        assert w.processing_panel.menu.isEnabled()
         assert not w.plot.grab().isNull()
 
 

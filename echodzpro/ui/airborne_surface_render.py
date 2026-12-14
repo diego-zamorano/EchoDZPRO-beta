@@ -6,7 +6,7 @@ import numpy as np
 
 from echodzpro.airborne_surface import SurfaceReference, instrument_to_surface_time
 from echodzpro.domain import Modality, Profile
-from .viewer import DisplayAxis, Frame, Geometry, _indices, geometry
+from .viewer import DisplayAxis, Frame, Geometry, _indices, geometry, sample_grid
 
 
 class AirborneSurfaceView:
@@ -28,6 +28,7 @@ class AirborneSurfaceView:
         except FloatingPointError as exc:
             raise ValueError("Surface offsets exceed the display coordinate range.") from exc
         self._profile = profile
+        self._native_geometry = native
         self.reference = reference
         self._instrument_axis = native.y
         self._relative_start = relative_start
@@ -64,7 +65,8 @@ class AirborneSurfaceView:
         samples = np.minimum(samples, self._profile.shape[0] - 1)
         return samples, in_trace & self._profile.valid_mask[samples, traces]
 
-    def render(self, viewport=None, *, max_samples=1024, max_traces=2048):
+    def render(self, viewport=None, *, max_samples=1024, max_traces=2048,
+               processing=None, preview_cache=None):
         """Return a regular image, cropped and reduced to the viewport budget."""
         if not all(type(n) is int and 1 <= n <= 4096 for n in (max_samples, max_traces)):
             raise ValueError("Invalid render pixel budget.")
@@ -76,9 +78,21 @@ class AirborneSurfaceView:
         rows, traces = _indices(*sw, max_samples), _indices(*tw, max_traces)
         data = np.empty((len(rows), len(traces)), dtype=float)
         offsets = rows + self._first
-        for column, trace in enumerate(traces):
-            samples, valid = self._native_samples(offsets, trace)
-            data[:, column] = np.where(valid, self._profile.amplitudes[samples, trace], np.nan)
+        active = processing is not None and any(layer.visible for layer in processing.layers)
+        native_count = self._profile.shape[0]
+        # Bound both the full native traces used by filtering and the mapped pixels.
+        batch_width = max(1, min(48, 1_000_000 // max(native_count, len(rows))))
+        native_rows = np.arange(native_count) if active else None
+        for start in range(0, len(traces), batch_width):
+            columns = traces[start:start + batch_width]
+            samples, valid = self._native_samples(offsets[:, None], columns[None, :])
+            if active:
+                filtered = sample_grid(self._profile, self._native_geometry, native_rows, columns,
+                                       processing, preview_cache=preview_cache)
+                values = filtered[samples, np.arange(len(columns))]
+            else:
+                values = self._profile.amplitudes[samples, columns]
+            data[:, start:start + len(columns)] = np.where(valid, values, np.nan)
         x0, x1 = g.x.edges(*tw)
         y0, y1 = g.y.edges(*sw)
         return Frame(data, (x0, y0, x1 - x0, y1 - y0), rows, traces,
