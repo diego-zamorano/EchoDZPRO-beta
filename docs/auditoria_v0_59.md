@@ -24,3 +24,5 @@ La revisión posterior detectó una cabecera SEG-Y propia que podía pasar por e
 - Los resultados de Smart Picking y filtros frente a datos o referencias concretas no demuestran paridad general ni interpretación geológica.
 
 La regresión acumulada de v0.59 aprobó 1110 pruebas. La nueva copia fija v0.59.1 RC2, con las correcciones de SEG-Y y guardado, aprobó 1114 pruebas en 283.45 s en Windows, Python 3.13.5 y Qt nativo. Su compilación y demostración extraída superaron las pruebas de arranque. La candidata no ha sido validada en un equipo limpio distinto ni aceptada por el usuario. No avanzar al visor 3D antes de esa aceptación.
+
+La comparación de la candidata extraída con su código fuente produjo resúmenes idénticos para tres RSD y un TXT de Dickson, conservando los SHA-256 de los cuatro archivos de adquisición.
