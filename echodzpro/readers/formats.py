@@ -84,10 +84,33 @@ def reflex(source,head):
     return Candidate(Format.REFLEX,f"Paired ReflexW header: {info['ns']} samples, {info['nt']} traces",source.size,True)
 
 def segy(source, head):
-    if source.path.suffix.lower() not in ('.sgy', '.segy'):
+    if source.path.suffix.lower() not in ('.sgy', '.segy', '.seg'):
         return None
     if len(head) < 3600:
         raise InvalidRecording('Truncated SEG-Y headers.')
+    from echodzpro.radar_segy import MARKER, layout
+    if head.startswith(MARKER):
+        layout(head, source.size)
+        return Candidate(Format.SEGY, "EchoDZPRO radar SEG-Y Rev 2.1", source.size)
+    from echodzpro.segy_export import MARKER_V2
+    if head.startswith(MARKER_V2):
+        import struct
+        b=head[3200:3600]
+        rev, fixed=struct.unpack_from('>HH',b,300)
+        extra=struct.unpack_from('>H',b,306)[0]
+        blocks=struct.unpack_from('>h',b,304)[0]
+        ns=struct.unpack_from('>I',b,68)[0]
+        dt=struct.unpack_from('>d',b,72)[0]
+        legacy_ns=struct.unpack_from('>H',b,20)[0]
+        code=struct.unpack_from('>H',b,24)[0]
+        start=3600+3200*blocks
+        stride=240+4*ns
+        if (rev!=0x0201 or fixed!=1 or extra!=0 or blocks<0 or
+                b[96:100]!=b'\x01\x02\x03\x04' or code!=5 or not 2<=ns<=65535
+                or legacy_ns!=ns or not math.isfinite(dt) or dt<=0
+                or source.size<start+stride or (source.size-start)%stride):
+            raise UnsupportedFormat('Unsupported or inconsistent EchoDZPRO seismic SEG-Y Rev 2.1.')
+        return Candidate(Format.SEGY,'big-endian EchoDZPRO seismic SEG-Y Rev 2.1',source.size)
     txt, b = head[:3200], head[3200:3600]
     # Text may be ASCII or EBCDIC. Recognize explicit exclusions only.
     for encoding in ('ascii', 'cp500'):
@@ -149,7 +172,7 @@ class FormatRegistry:
         if not results:
             raise UnsupportedFormat('Unrecognized or unsupported acoustic format.')
         result = results[0]
-        expected = {'.rsd':Format.RSD, '.sgy':Format.SEGY, '.segy':Format.SEGY, '.txt':Format.GPR_TXT if result.format == Format.GPR_TXT else Format.BUBBLES_TXT}.get(source.path.suffix.lower())
+        expected = {'.rsd':Format.RSD, '.sgy':Format.SEGY, '.segy':Format.SEGY, '.seg':Format.SEGY, '.txt':Format.GPR_TXT if result.format == Format.GPR_TXT else Format.BUBBLES_TXT}.get(source.path.suffix.lower())
         if (expected is not None and expected != result.format) or source.path.suffix.lower() in ('.bin','.csv'):
             raise UnsupportedFormat('File extension conflicts with acoustic format evidence.')
         return result

@@ -4959,5 +4959,10 @@ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 
+Visualization Toolkit (VTK) 9.5.2 — BSD license. See licenses/VTK.txt and
+licenses/vtk-thirdparty/ for upstream VTK and OpenXR dependency notices.
+Matplotlib and its dependencies ContourPy, Cycler, FontTools, kiwisolver,
+python-dateutil and six: see the corresponding files in licenses/.
+
 Natural Earth 1:50m Admin 0 countries. Public domain. https://www.naturalearthdata.com/about/terms-of-use/
 Source: https://naturalearth.s3.amazonaws.com/50m_cultural/ne_50m_admin_0_countries.zip

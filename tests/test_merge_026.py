@@ -33,6 +33,242 @@ def test_plan_and_interval(pair):
     with pytest.raises(ValueError):make_plan(pair,max_distance=1)
     with pytest.raises(ValueError):make_plan(pair,max_seconds=0)
 
+
+def test_user_ordered_intervals_and_silent_gap(tmp_path, pair):
+    import hashlib
+    from echodzpro.projects.merge import make_ordered_plan
+
+    a, b = pair
+    original = [hashlib.sha256(entry.path.read_bytes()).digest() for entry in (a, b)]
+    plan = make_ordered_plan((b, a), ((0, 2), (2, 4)))
+    assert plan.entries == (b, a)
+    assert plan.gap_counts[0] > 0
+    assert plan.count == 4 + sum(plan.gap_counts)
+    destination = tmp_path / "cut-merge.sgy"
+    write_merge(plan, destination)
+    entry = import_recording(destination).project.entries[0]
+    profile = entry.profile
+    np.testing.assert_array_equal(profile.amplitudes[:, :2], b.profile.amplitudes[:, :2])
+    np.testing.assert_array_equal(profile.amplitudes[:, -2:], a.profile.amplitudes[:, -2:])
+    assert not profile.valid_mask[:, 2:-2].any()
+    assert np.isnan(profile.coordinates.x[2:-2]).all()
+    np.testing.assert_array_equal(profile.coordinates.x[:2],plan.coords[0][:,0])
+    np.testing.assert_array_equal(profile.coordinates.y[:2],plan.coords[0][:,1])
+    np.testing.assert_array_equal(profile.coordinates.x[-2:],plan.coords[1][:,0])
+    np.testing.assert_array_equal(profile.coordinates.y[-2:],plan.coords[1][:,1])
+    assert set(entry.catalog.horizons[0].picks) == {profile.key_at(i) for i in (0, 1, plan.count-2, plan.count-1)}
+    provenance = read_archive(destination, profile.source.sha256)
+    assert provenance["sources"][0]["records"] == [1, 2]
+    assert provenance["sources"][1]["first_output_record"] == plan.count - 1
+    assert provenance["gaps"][0]["first_output_record"] == 3
+    with destination.open("rb") as stream:
+        header = stream.read(3200)
+    assert b"PRODUCT merged" in header and b"MERGE HASH " in header
+    assert all(entry.profile.source.sha256.encode() not in header for entry in (a, b))
+    assert original == [hashlib.sha256(e.path.read_bytes()).digest() for e in (a, b)]
+
+
+def test_ordered_gap_free_bubbles_export(tmp_path, pair):
+    from echodzpro.projects.merge import make_ordered_plan, write_ordered_merge
+
+    destination = tmp_path / "cut-merge.txt"
+    plan = make_ordered_plan(pair, ((1, 4), (0, 2)), gap_spacing=20)
+    assert plan.gap_counts == (0,)
+    write_ordered_merge(plan, destination)
+    entry = import_recording(destination).project.entries[0]
+    expected = np.hstack((pair[0].profile.amplitudes[:, 1:4], pair[1].profile.amplitudes[:, :2]))
+    np.testing.assert_array_equal(entry.profile.amplitudes, expected)
+    np.testing.assert_array_equal(entry.profile.coordinates.x,np.r_[pair[0].profile.coordinates.x[1:4],pair[1].profile.coordinates.x[:2]])
+    np.testing.assert_array_equal(entry.profile.coordinates.y,np.r_[pair[0].profile.coordinates.y[1:4],pair[1].profile.coordinates.y[:2]])
+    assert len(entry.catalog.get(1).picks) == 5
+
+
+@pytest.mark.parametrize('ext',['txt','sgy'])
+def test_ordered_merge_uses_disk_for_large_grid_with_bounded_heap(tmp_path,ext):
+    from echodzpro.projects.merge import make_ordered_plan,write_ordered_merge
+    ns=30000
+    entries=[]
+    for part in range(2):
+        path=tmp_path/f'part{part}.txt'
+        with path.open('w',encoding='ascii') as output:
+            output.write('SAMPLERATE 8000\n')
+            for j in range(40):
+                output.write(f'TRAZA S5030.{part*40+j:06d} W07310.000000 UTC12{part:02d}{j:02d} 0x' + '00010000'*ns+'\n')
+        entries.append(import_bubbles_txt(path).project.entries[0])
+    plan=make_ordered_plan(entries,((0,40),(0,40)),gap_spacing=100000)
+    budget=40*1024**2
+    assert plan.count*(ns*24+2048)>budget
+    destination=tmp_path/f'bounded.{ext}'
+    write_ordered_merge(plan,destination,budget=budget)
+    result=import_recording(destination,cache_directory=tmp_path).project.entries[0].profile
+    assert result.shape==(ns,80) and np.all(result.amplitudes[:,::20]==1)
+    assert not list(tmp_path.glob('.echo-merge-cache-*'))
+
+
+def test_ordered_merge_checks_temporary_disk_before_allocating(tmp_path,pair,monkeypatch):
+    import shutil
+    from collections import namedtuple
+    from echodzpro.projects.merge import make_ordered_plan,write_ordered_merge
+    usage=namedtuple('usage','total used free')
+    monkeypatch.setattr(shutil,'disk_usage',lambda path:usage(100,99,1))
+    destination=tmp_path/'insufficient.txt'
+    with pytest.raises(ValueError,match='free temporary disk space'):
+        write_ordered_merge(make_ordered_plan(pair,((0,4),(0,4))),destination)
+    assert not destination.exists() and not list(tmp_path.glob('.echo-merge-cache-*'))
+
+
+def test_ordered_merge_cancellation_cleans_all_outputs_and_temporary_files(tmp_path,pair):
+    from echodzpro.projects.merge import make_ordered_plan,write_ordered_merge,archive_path
+    import hashlib
+    original=[hashlib.sha256(e.path.read_bytes()).digest() for e in pair]
+    token=CancellationToken()
+    destination=tmp_path/'cancelled.sgy'
+    def progress(stage,done,total):token.cancel()
+    with pytest.raises(Cancelled):
+        write_ordered_merge(make_ordered_plan(pair,((0,4),(0,4))),destination,token=token,progress=progress)
+    assert not destination.exists() and not archive_path(destination).exists()
+    assert not list(tmp_path.glob('.echo-merge-*'))
+    assert original==[hashlib.sha256(e.path.read_bytes()).digest() for e in pair]
+
+
+def test_fractional_microsecond_merge_uses_rev2_and_preserves_nine_gaps(tmp_path):
+    from echodzpro.projects.merge import make_ordered_plan,write_ordered_merge
+    from echodzpro.segy_export import rev1_sampling_compatible
+    entries=[]
+    for name,start,lat in [('a.txt',1,30),('b.txt',5,30.024)]:
+        entry=file(tmp_path,name,start,lat)
+        text=entry.path.read_text(encoding='ascii').replace('SAMPLERATE 8000','SAMPLERATE 16000')
+        entry.path.write_text(text,encoding='ascii')
+        entries.append(import_bubbles_txt(entry.path).project.entries[0])
+    plan=make_ordered_plan(entries,((0,4),(0,4)),gap_spacing=100000)
+    assert not rev1_sampling_compatible(entries[0].profile)
+    sgy=tmp_path/'exact.sgy'
+    plan_with_gaps=replace(plan,gap_counts=(9,))
+    write_ordered_merge(plan_with_gaps,sgy)
+    imported=import_recording(sgy).project.entries[0].profile
+    assert imported.sample_axes[0].values[1]==pytest.approx(.0625)
+    assert imported.shape==(8,17) and not imported.valid_mask[:,4:13].any()
+    assert np.isnan(imported.coordinates.x[4:13]).all()
+    np.testing.assert_array_equal(imported.amplitudes[:,:4],entries[0].profile.amplitudes)
+    np.testing.assert_array_equal(imported.amplitudes[:,13:],entries[1].profile.amplitudes)
+    with sgy.open('rb') as stream:
+        binary=stream.read(3600)[3200:]
+    import struct
+    assert binary[300:302]==b'\x02\x01'
+    assert struct.unpack_from('>d',binary,72)[0]==pytest.approx(62.5)
+    output=tmp_path/'exact.txt'
+    write_ordered_merge(plan,output)
+    result=import_bubbles_txt(output).project.entries[0].profile
+    assert result.sample_axes[0].values[1]==pytest.approx(.0625)
+    np.testing.assert_array_equal(result.amplitudes,np.hstack([e.profile.amplitudes for e in entries]))
+
+
+def test_fractional_microsecond_merge_ui_offers_rev2_with_warning(tmp_path,qtbot,monkeypatch):
+    from echodzpro.projects.merge import make_ordered_plan
+    from echodzpro.ui.main import MainWindow
+    from echodzpro.ui.qt_merge import MergeDialog
+    from echodzpro.ui.qt_tiles import TileLayer
+    from PySide6.QtWidgets import QFileDialog,QMessageBox
+    entries=[]
+    for name,start,lat in [('a.txt',1,30),('b.txt',5,30.024)]:
+        entry=file(tmp_path,name,start,lat)
+        entry.path.write_text(entry.path.read_text(encoding='ascii').replace('SAMPLERATE 8000','SAMPLERATE 16000'),encoding='ascii')
+        entries.append(import_bubbles_txt(entry.path).project.entries[0])
+    monkeypatch.setattr(TileLayer,'schedule',lambda *args:None)
+    window=MainWindow();qtbot.addWidget(window);window.attach_project(Project(entries))
+    dialog=MergeDialog(window);qtbot.addWidget(dialog)
+    dialog.plan=replace(make_ordered_plan(entries,((0,4),(0,4))),gap_counts=(9,))
+    warnings=[];selected=[]
+    monkeypatch.setattr(QMessageBox,'information',lambda *args:warnings.append(args[2]))
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *args,**kwargs:(selected.append(args[3]) or ('','')))
+    dialog.save()
+    assert warnings and 'Rev 2.1' in warnings[0] and 'external' in warnings[0]
+    assert selected and 'SEG-Y' in selected[0] and 'TXT' not in selected[0]
+
+
+def test_ordered_merge_56_files_preserves_samples_and_gps(tmp_path):
+    from echodzpro.projects.merge import make_ordered_plan,write_ordered_merge,read_archive
+    entries=[]
+    for n in range(56):
+        path=tmp_path/f'part{n:02}.txt'
+        lines=['SAMPLERATE 8000']
+        for j in range(3):
+            words=''.join(f'{(n+j+1)*65536:08x}' for _ in range(32))
+            lines.append(f'TRAZA S5030.{n*3+j:06d} W07310.000000 UTC12{n//15:02d}{(n%15)*4+j:02d} 0x{words}')
+        path.write_text('\n'.join(lines)+'\n',encoding='ascii')
+        entries.append(import_bubbles_txt(path).project.entries[0])
+    plan=make_ordered_plan(entries,[(0,3)]*56,gap_spacing=100000)
+    out=tmp_path/'combined.sgy'
+    write_ordered_merge(plan,out,budget=40*1024**2)
+    result=import_recording(out,cache_directory=tmp_path).project.entries[0].profile
+    np.testing.assert_array_equal(result.amplitudes,np.hstack([e.profile.amplitudes for e in entries]))
+    np.testing.assert_array_equal(result.coordinates.x,np.concatenate([e.profile.coordinates.x for e in entries]))
+    np.testing.assert_array_equal(result.coordinates.y,np.concatenate([e.profile.coordinates.y for e in entries]))
+    archive=read_archive(out,result.source.sha256)
+    assert [v['source_sha256'] for v in archive['sources']]==[e.profile.source.sha256 for e in entries]
+
+
+def test_ordered_merge_requires_consistent_horizontal_and_vertical_reference(tmp_path, pair):
+    from echodzpro.projects.merge import make_ordered_plan, write_ordered_merge
+    from echodzpro.readers.seismic_extended import read_extended
+
+    def referenced(entry, vertical):
+        p = entry.profile
+        c = p.coordinates
+        c = NativeCoordinates(c.x, c.y, x_unit="deg", y_unit="deg", crs="EPSG:4326",
+                              z=c.z, z_unit="m", vertical_reference=vertical)
+        profile = Profile(source=p.source, modality=p.modality, amplitudes=p.amplitudes,
+                          valid_mask=p.valid_mask, record_ids=p.record_ids, coordinates=c,
+                          sample_axes=p.sample_axes, trace_axes=p.trace_axes,
+                          amplitude_unit=p.amplitude_unit)
+        return Entry.create(entry.id, entry.path, profile)
+
+    a, b = pair
+    a = referenced(a, "Campaign datum")
+    with pytest.raises(ValueError, match="CRS of all"):
+        make_ordered_plan((a, b), ((0, 4), (0, 4)))
+    for other, expected in (("Campaign datum", "Campaign datum"), ("Different datum", None)):
+        plan = make_ordered_plan((a, referenced(b, other)), ((0, 4), (0, 4)))
+        output = tmp_path / f"{other}.sgy"
+        write_ordered_merge(plan, output)
+        coords = read_extended(output).coordinates
+        assert coords.vertical_reference == expected
+        assert np.isfinite(coords.z).all()
+        np.testing.assert_array_equal(coords.z,np.r_[a.profile.coordinates.z,referenced(b,other).profile.coordinates.z])
+
+
+def test_ordered_merge_preserves_elevation_with_unknown_vertical_datum(tmp_path,pair):
+    from echodzpro.projects.merge import make_ordered_plan,write_ordered_merge
+    from echodzpro.readers.seismic_extended import read_extended
+    plan=make_ordered_plan(pair,((0,4),(0,4)),gap_spacing=100000)
+    assert plan.z_reference is None and 'unknown' in plan.note
+    output=tmp_path/'unknown-datum.sgy'
+    write_ordered_merge(plan,output)
+    coords=read_extended(output).coordinates
+    assert coords.z_unit=='m' and coords.vertical_reference is None
+    np.testing.assert_array_equal(coords.z,np.r_[pair[0].profile.coordinates.z,pair[1].profile.coordinates.z])
+
+
+def test_ordered_merge_converts_known_vertical_units_and_rejects_unknown(tmp_path,pair):
+    from echodzpro.projects.merge import make_ordered_plan,write_ordered_merge
+    from echodzpro.readers.seismic_extended import read_extended
+    def change_unit(entry,unit):
+        p=entry.profile;c=p.coordinates
+        coords=NativeCoordinates(c.x,c.y,x_unit=c.x_unit,y_unit=c.y_unit,crs=c.crs,z=c.z,
+                                 z_unit=unit,vertical_reference=None)
+        q=Profile(source=p.source,modality=p.modality,amplitudes=p.amplitudes,valid_mask=p.valid_mask,
+                  record_ids=p.record_ids,sample_axes=p.sample_axes,trace_axes=p.trace_axes,
+                  coordinates=coords,amplitude_unit=p.amplitude_unit)
+        return Entry.create(entry.id,entry.path,q)
+    feet=change_unit(pair[0],'ft')
+    plan=make_ordered_plan((feet,pair[1]),((0,4),(0,4)),gap_spacing=100000)
+    output=tmp_path/'mixed-units.sgy';write_ordered_merge(plan,output)
+    coords=read_extended(output).coordinates
+    assert coords.z_unit=='m' and coords.vertical_reference is None
+    np.testing.assert_allclose(coords.z,np.r_[feet.profile.coordinates.z*.3048,pair[1].profile.coordinates.z],rtol=0,atol=1e-12)
+    with pytest.raises(ValueError,match='vertical unit'):
+        make_ordered_plan((change_unit(pair[0],'unknown'),pair[1]),((0,4),(0,4)))
+
 @pytest.mark.parametrize("ext",[".txt",".sgy"])
 def test_output_reopen(tmp_path,pair,ext):
     a,b=pair

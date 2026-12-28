@@ -1,5 +1,6 @@
 """Native 16-bit downward-looking RSD profiles; no source modification."""
 from dataclasses import dataclass
+import shutil
 import numpy as np
 from echodzpro.domain import Profile, SourceIdentity, NativeCoordinates, Axis
 from echodzpro.domain.profile import PingDepth
@@ -13,6 +14,7 @@ class TraditionalImport:
     project: Project
     frequencies: tuple # (source, frequencies Hz)
     unavailable: tuple[str,...]
+    failures: tuple[tuple[str, str], ...] = ()
 
 def import_traditional(path, *, token=None, progress=None, max_profile_bytes=1024**3, cache_directory=None):
     """Compatibility entry point: Traditional channels only."""
@@ -74,6 +76,11 @@ def _import_downward(path, *, beams, token=None, progress=None, max_profile_byte
     # afterwards. Minimizes peak estimate without increasing the budget.
     ordered,estimated,_=import_memory(eligible)
     if cache_directory is not None:
+        # Keep room for both decoding and the immutable mapped snapshots,
+        # plus a reserve for the system and other application operations.
+        reserve = 256 * 1024**2
+        if shutil.disk_usage(cache_directory).free < estimated + reserve:
+            raise BudgetExceeded("Insufficient free disk space for RSD temporary storage and reserve. No partial import.")
         estimated = (512 * sum(c.pulses for c in eligible)
                      + 64 * max(max(c.sample_counts) for c in eligible))
     if estimated>max_profile_bytes:

@@ -8,9 +8,14 @@ if not exist "%ECHO_BUILD_ENV%\Scripts\python.exe" goto fail
 if errorlevel 1 goto fail
 "%ECHO_BUILD_ENV%\Scripts\python.exe" -m pip install --only-binary=:all: -r requirements-build.txt
 if errorlevel 1 goto fail
+if not defined ECHO_BUILD_3D set "ECHO_BUILD_3D=1"
+if "%ECHO_BUILD_3D%"=="1" (
+  "%ECHO_BUILD_ENV%\Scripts\python.exe" -m pip install --only-binary=:all: -r requirements-3d.txt
+  if errorlevel 1 goto fail
+)
 "%ECHO_BUILD_ENV%\Scripts\python.exe" -m pip check
 if errorlevel 1 goto fail
-"%ECHO_BUILD_ENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --console --name EchoDZPRO --add-data "echodzpro\ui\probe.ui;echodzpro\ui" --add-data "echodzpro\ui\main.ui;echodzpro\ui" --add-data "echodzpro\ui\sonar_symbol.png;echodzpro\ui" --add-data "docs;docs" --add-data "THIRD_PARTY_NOTICES.txt;." --collect-submodules numpy._core --collect-submodules scipy --collect-all rasterio --collect-data pyproj EchoDZPRO.py
+"%ECHO_BUILD_ENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean EchoDZPRO.spec
 if errorlevel 1 goto fail
 copy /y Verify_Windows.bat dist\EchoDZPRO\Verify_Windows.bat
 if errorlevel 1 goto fail

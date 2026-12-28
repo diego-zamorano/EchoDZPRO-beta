@@ -1,0 +1,7 @@
+# v0.60.17 — Encuadrar capas seleccionadas en 3D
+
+El botón `Focus selection` encuadra una o varias capas visibles seleccionadas en el árbol de la escena 3D. También acepta seleccionar un grupo; en ese caso considera sus capas visibles. Ignora capas ocultas, transparentes o sin geometría válida, y avisa cuando no encuentra ninguna selección utilizable. Respeta los desplazamientos y la exageración vertical de visualización y conserva la orientación actual de la cámara. El botón está disponible tanto en escenas conectadas al proyecto como en escenas de intercambio reabiertas en modo de solo lectura.
+
+El encuadre cambia únicamente la cámara: no altera geometría, datos originales, referencias, visibilidad ni procesamiento. Encuadrar conjuntamente capas de referencias verticales distintas no establece que compartan un datum. El visor 3D sigue siendo experimental; las superficies y referencias físicas pendientes requieren validación independiente.
+
+Validación: 212 pruebas 3D aprobadas con VTK y datos reales, incluidas pruebas de capas seleccionadas, grupos, ocultación, transformaciones, orientación y encuadre en escena reabierta. La regresión 2D seleccionada registró 96 aprobadas y una omitida por falta del ZIP histórico. El ejecutable empaquetado abrió una escena 3D sintética, confirmó el cursor entre procesos y pasó Verify_Windows en este equipo; el nuevo botón se probó con la interfaz fuente, no mediante una interacción manual del ejecutable ni en otro computador. Pyqtgraph emitió una advertencia de desconexión de señal al finalizar la batería 3D.

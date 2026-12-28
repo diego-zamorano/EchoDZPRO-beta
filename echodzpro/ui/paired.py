@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 from .sidevu import display_pairs, side_of, display_counts
-from .viewer import Geometry, DisplayAxis, Frame, geometry, _indices, native_value
+from .viewer import Geometry, DisplayAxis, Frame, geometry, _indices, native_value, sonar_filtered_samples
 
 @dataclass(eq=False)
 class PairView:
@@ -65,7 +65,8 @@ class PairView:
         bottom=p.ping_depth.bottom[j]
         return p,j,i,p.amplitudes[i,j].item(),float(bottom) if np.isfinite(bottom) else None
 
-    def frame(self,viewport=None,*,max_samples=1024,max_traces=2048,processing=(None,None)):
+    def frame(self,viewport=None,*,max_samples=1024,max_traces=2048,processing=(None,None),check=None):
+        if check:check()
         g=self.geometry;x,y=g.bounds if viewport is None else viewport
         wx,wy=g.x.window(x),g.y.window(y)
         if wx is None or wy is None:return None
@@ -73,6 +74,7 @@ class PairView:
         coords=g.x.origin+si*g.x.step
         data=np.full((len(ti),len(si)),np.nan)
         for k,p in enumerate(self.profiles):
+            if check:check()
             cols=np.flatnonzero(coords<0 if k==0 else coords>=0)
             native=self.rows[ti,k];rr=np.flatnonzero(native>=0);j=native[rr]
             if not len(cols) or not len(rr):continue
@@ -82,12 +84,16 @@ class PairView:
                 pos=(rng-a)/(b-a)*(d.counts[j]-1)
             valid=np.isfinite(pos)&(rng>=a)&(rng<=b)
             ii=np.clip(np.floor(np.where(valid,pos,0)+.5).astype(np.int64),0,p.shape[0]-1)
-            raw=display_counts(p,ii,j)
             valid &= p.valid_mask[ii,j]
             stack=processing[k]
-            v=stack.evaluate(raw,valid) if stack is not None and stack.layers else np.where(valid,raw,np.nan)
+            if stack is not None and stack.layers and stack.full_trace:
+                v=sonar_filtered_samples(p,stack,ii,j,valid,check=check)
+            else:
+                raw=display_counts(p,ii,j)
+                v=stack.evaluate(raw,valid,check=check) if stack is not None and stack.layers else np.where(valid,raw,np.nan)
             data[np.ix_(rr,cols)]=v.T
         x0,x1=g.x.edges(*wx);y0,y1=g.y.edges(*wy)
+        if check:check()
         return Frame(data,(x0,y0,x1-x0,y1-y0),si,ti,len(si)<wx[1]-wx[0] or len(ti)<wy[1]-wy[0])
 
     def bottoms(self):

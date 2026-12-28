@@ -20,6 +20,25 @@ def window(qtbot):
 def test_empty(window):
     assert window.profiles.count()==0
     assert not window.actions["add"].isEnabled()
+    assert not window.windowIcon().isNull()
+
+
+def test_wrong_profile_picking_explains_mismatch_without_mutation(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from echodzpro.picking.files import save_picking
+    project,metadata=demo_project()
+    window.attach_project(Project(project.entries[:2]),metadata=metadata[:2],demo=True)
+    active=window.session.active
+    path=tmp_path/'same-name.epick'
+    save_picking(project.entries[1].catalog,path)
+    before=active.catalog
+    messages=[]
+    monkeypatch.setattr(QFileDialog,'getOpenFileName',lambda *args:(str(path),''))
+    monkeypatch.setattr(QMessageBox,'warning',lambda parent,title,message:messages.append(message))
+    window.load_picking()
+    assert window.session.active.catalog is before
+    assert len(messages)==1 and active.path.name in messages[0]
+    assert 'file names alone' in messages[0]
 
 def test_dynamic(window):
     p,m=demo_project()
@@ -72,7 +91,7 @@ def test_render_and_close(window,qtbot):
     window.open_demo()
     qtbot.wait(100)
     assert not window.plot.grab().isNull()
-    assert window.image.image.shape==(64,128)
+    assert window.image.image.shape[0]==64 and 0 < window.image.image.shape[1] <= 128
     assert window.close()
     assert not window.isVisible()
 
@@ -86,6 +105,7 @@ def test_main_process_closes():
 
 def test_scientific_axes_and_stretch(window,qtbot):
     window.open_demo()
+    window.actions["reset_view"].trigger()
     assert window.plot.display_geometry.y.label=="Depth (m)"
     x0,y0=window.plot.getViewBox().viewRange()
     window.actions["stretch_h"].trigger()
@@ -162,6 +182,7 @@ def test_compact_selectors(window):
 
 def test_along_track_slider_qt(window):
     window.open_demo()
+    window.actions["reset_view"].trigger()
     assert not window.trace_slider.isEnabled()
     window.actions["stretch_h"].trigger()
     assert window.trace_slider.isEnabled()
@@ -234,8 +255,10 @@ def test_traditional_import_dialog(window,tmp_path,monkeypatch):
     monkeypatch.setattr(QFileDialog,"getOpenFileNames",lambda *args:([str(p)],""))
     window.open_rsd()
     assert window.channel_selector.count()==2
-    assert "200 kHz" in window.channel_selector.itemText(0)
-    assert "45–55 kHz" in window.channel_selector.itemText(1)
+    assert all('kHz' not in window.channel_selector.itemText(i) for i in range(window.channel_selector.count()))
+    assert window.frequency_label.text()=='200 kHz'
+    window.channel_selector.setCurrentIndex(1)
+    assert window.frequency_label.text()=='45–55 kHz'
     assert window.plot.display_geometry.y.label=="Acoustic range (m)"
     window.actions["palette_Amber"].trigger()
     window.actions["recorded_bottom"].setChecked(True)
@@ -264,13 +287,17 @@ def test_mixed_clearvu_import(window,tmp_path,monkeypatch):
     monkeypatch.setattr(QMessageBox,"information",unexpected)
     window.open_rsd()
     assert window.channel_selector.count()==3
+    assert [window.channel_selector.itemText(i).split(" — ")[0] for i in range(3)] == ["Traditional", "ClearVu", "SideVu"]
+    assert window.channel_selector.currentIndex() == 0
     idx=next(i for i in range(3) if "ClearVu" in window.channel_selector.itemText(i))
     window.channel_selector.setCurrentIndex(idx)
     assert str(window.session.active.profile.modality)=="ClearVu"
     assert window.plot.display_geometry.y.label=="Acoustic range (m)"
     assert window.plot.getViewBox().state["yInverted"]
-    assert "45–55 kHz" in window.channel_selector.currentText()
+    assert 'kHz' not in window.channel_selector.currentText()
+    assert window.frequency_label.text()=='45–55 kHz'
     assert "rsd:" not in window.channel_selector.currentText()
+    assert "ClearVu" not in window.notice.text()
     assert "Full track" in window.nav_label.text()
 
 
@@ -284,7 +311,7 @@ def test_sidevu_real_import_and_overview(window,tmp_path,monkeypatch):
     monkeypatch.setattr(QFileDialog,"getOpenFileNames",lambda *args:([str(p)],""))
     window.open_rsd()
     assert window.channel_selector.count()==1
-    assert "Port + Starboard" in window.channel_selector.currentText()
+    assert window.channel_selector.currentText()=="SideVu"
     assert window.plot.pair is not None
     assert not window.picking_group.isEnabled()
     assert not window.plot.getViewBox().state["yInverted"]
@@ -377,7 +404,6 @@ def test_recover_relocate_and_rollback(window, qtbot, tmp_path, monkeypatch):
 def test_multi_rsd_save_reopen_and_map(window,tmp_path,monkeypatch):
     from test_rsd_project import files
     from PySide6.QtWidgets import QFileDialog
-    from echodzpro.ui.qt_map import LargeMap
     a,b=files(tmp_path)
     monkeypatch.setattr(QFileDialog,"getOpenFileNames",lambda *args:([str(a),str(b)],""))
     window.open_rsd()
@@ -385,10 +411,10 @@ def test_multi_rsd_save_reopen_and_map(window,tmp_path,monkeypatch):
     assert window.track_plot.active_track is not None
     assert window.track_plot.rectangle.xData is not None
     assert window.actions["large_map"].isEnabled()
-    called=[]
-    monkeypatch.setattr(LargeMap,"exec",lambda self:called.append(self.map.active_track is not None))
     window.open_large_map()
-    assert called==[True]
+    assert window._large_map.isVisible() and not window._large_map.isModal()
+    assert window._large_map.map.active_track is not None
+    window._large_map.close()
     dest=tmp_path/"saved.echo"
     monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *args:(str(dest),""))
     window.save_rsd_project()
@@ -433,17 +459,23 @@ def test_rsd_picking_manual_gap_and_smart(window,qtbot):
     qtbot.keyClick(window.plot,Qt.Key.Key_Return)
     assert window.session.active.catalog.get(1).picks[p.key_at(0)].value==1.25
     assert 1 in tool.curves
+    window.plot._set_range(((-.5, 10.), (0., 4.)))
     window.actions["pick_gap"].trigger();tool.select(0,1.25)
     assert not window.session.active.catalog.get(1).picks
     window.actions["undo"].trigger()
     assert window.session.active.catalog.get(1).picks
     window.actions["pick_smart"].trigger()
     tool.select(0,1.25);tool.select(5,1.5)
+    assert tool.pending is None
+    qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda:tool.pending is not None,timeout=10000)
     assert tool.pending is not None
     qtbot.keyClick(window.plot,Qt.Key.Key_Escape)
     assert tool.pending is None and len(window.session.active.catalog.get(1).picks)==1
     window.actions["pick_smart"].trigger()
     tool.select(0,1.25);tool.select(5,1.5)
+    qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda:tool.pending is not None,timeout=10000)
     qtbot.keyClick(window.plot,Qt.Key.Key_Return)
     assert window.session.active.catalog.get(1).picks[p.key_at(5)].value==1.5
     window.channel_selector.setCurrentIndex(3)
@@ -485,7 +517,7 @@ def test_hotfix_ui(window):
     window.open_demo()
     assert window.findChild(QToolButton,"fileButton") is None
     assert window.findChild(QToolButton,"paletteButton").menu() is not None
-    assert window.plot._palette=="Thermal"
+    assert window.plot._palette=="Inferno"
     window.actions["palette_Blue"].trigger()
     assert window.plot._palette=="Blue"
     window.plot.move(zoom=(3,2))
@@ -497,6 +529,29 @@ def test_hotfix_ui(window):
     assert all(len(d.data)==0 for d in window.plot.picking_tool.dots.values())
 
 
+def test_rsd_inferno_default_and_user_choice_per_channel(window,tmp_path,monkeypatch):
+    from test_rsd_index import write,record
+    from test_rsd_decode import header,metadata
+    from PySide6.QtWidgets import QFileDialog
+    path=write(tmp_path,header()+record(20,1,extra=metadata())+
+               record(21,4,extra=metadata())+record(11,2)+record(13,3))
+    monkeypatch.setattr(QFileDialog,"getOpenFileNames",lambda *args:([str(path)],""))
+    window.open_rsd()
+    indices={window.channel_selector.itemText(i).split(" — ")[0]:i
+             for i in range(window.channel_selector.count())}
+    assert set(indices)=={"Traditional","ClearVu","SideVu"}
+    for name in ("Traditional","ClearVu","SideVu"):
+        window.channel_selector.setCurrentIndex(indices[name])
+        assert window.plot._palette=="Inferno"
+    window.channel_selector.setCurrentIndex(indices["Traditional"])
+    window.palette_control.combo.setCurrentText("Thermal")
+    assert window.plot._palette=="Thermal"
+    window.channel_selector.setCurrentIndex(indices["ClearVu"])
+    assert window.plot._palette=="Inferno"
+    window.channel_selector.setCurrentIndex(indices["Traditional"])
+    assert window.plot._palette=="Thermal"
+
+
 def test_palette_control_and_single_settings(window,qtbot):
     import numpy as np
     from PySide6.QtWidgets import QToolButton
@@ -504,6 +559,16 @@ def test_palette_control_and_single_settings(window,qtbot):
     window.open_demo()
     control=window.palette_control
     assert control.combo.count()==len(PALETTE_NAMES)
+    assert control.auto.isChecked()
+    original_levels = window.plot._levels
+    control.brightness.setValue(25)
+    assert window.plot._brightness == .25 and window.plot._levels != original_levels
+    qtbot.mouseDClick(control.brightness, Qt.LeftButton)
+    assert control.brightness.value() == 0 and window.plot._brightness == 0
+    control.contrast.setValue(50)
+    assert window.plot._contrast == 2
+    qtbot.mouseDClick(control.contrast, Qt.LeftButton)
+    assert control.contrast.value() == 0 and window.plot._contrast == 1
     assert all(not control.combo.itemIcon(i).isNull() for i in range(control.combo.count()))
     assert not any(b.defaultAction() is window.actions["settings"] for b in window.findChildren(QToolButton))
     control.combo.setCurrentText("Ocean")
@@ -511,7 +576,7 @@ def test_palette_control_and_single_settings(window,qtbot):
     assert window.plot._palette=="Ocean" and window.plot._palette_inverse
     np.testing.assert_array_equal(window.image.lut,palette("Ocean",True))
     window.profiles.setCurrentRow(3)
-    assert not window.plot._palette_inverse and window.plot._palette=="Thermal"
+    assert not window.plot._palette_inverse and window.plot._palette=="Inferno"
     window.profiles.setCurrentRow(0)
     assert window.plot._palette_inverse and window.plot._palette=="Ocean"
     control.inverse.setChecked(False)
@@ -551,22 +616,81 @@ def test_workspace_layout_and_menu(window,qtbot):
     assert window.actions["undo"].shortcut().toString()=="Ctrl+Z"
     assert window.actions["redo"].shortcut().toString()=="Ctrl+Shift+Z"
     top=window.findChild(QWidget,"mainTools")
-    bottom=window.findChild(QWidget,"bottomNav")
+    bottom=window.findChild(QWidget,"profileViewControls")
+    vertical=window.findChild(QWidget,"profileVerticalControls")
     side=window.findChild(QWidget,"sideTools")
     assert not any(b.defaultAction() in [window.actions[k] for k in ("undo","redo","export","pick_gap")] for b in top.findChildren(QToolButton))
-    assert all(any(b.defaultAction()==window.actions[k] for b in bottom.findChildren(QToolButton)) for k in ("reset_view","stretch_h","shrink_h","stretch_v","shrink_v"))
+    buttons = {b.defaultAction().objectName(): b
+               for group in (bottom,vertical) for b in group.findChildren(QToolButton)}
+    view = window.menuBar().actions()[2].menu()
+    for key in ("reset_view","stretch_h","shrink_h","stretch_v","shrink_v"):
+        assert key+"Action" in buttons
+        assert window.actions[key] not in view.actions()
+    assert side.isAncestorOf(vertical)
+    assert not window.plot.parentWidget().isAncestorOf(bottom)
+    assert not window.plot.parentWidget().isAncestorOf(vertical)
+    assert all(button.width() == 28 and button.height() == 28 for button in buttons.values())
+    assert buttons["stretch_hAction"].x() > buttons["reset_viewAction"].x()
+    assert "contrast" not in window.actions and "display_reset" not in window.actions
+    assert window.palette_control.auto.isChecked()
     tools = window.findChild(QToolButton, "pickingMenuButton")
     assert window.actions["pick_gap"] in tools.menu().actions()
+    pickbar = tools.parentWidget().layout()
+    assert pickbar.indexOf(tools) < pickbar.indexOf(window.horizon_color_button)
     assert window.workspace_splitter.orientation()==Qt.Orientation.Horizontal
     assert window.panel_splitter.orientation()==Qt.Orientation.Vertical
     assert window.workspace_splitter.count()==2 and window.panel_splitter.count()==3
     assert window.basemap_toggle.isChecked()
     assert window.track_plot.provider=="satellite"
     window.open_demo()
+    combo = window.horizon_selector
+    assert combo.width() == combo.fontMetrics().horizontalAdvance(combo.currentText()) + 32
     assert not window.track_plot.projected
     window.basemap_toggle.setChecked(True)
     assert not window.track_plot.projected  # demo CRS unknown; no external calls
     assert not window.track_plot.tiles.enabled
+
+
+def test_fast_picking_click_does_not_pan(window,qtbot):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QEvent, QPointF
+    window.open_demo()
+    window.actions["add"].trigger()
+    if window.plot.picking_tool.mode != "manual":
+        window.actions["pick_manual"].trigger()
+    plot = window.plot
+    plot.move(zoom=(2,2))
+    box = plot.getViewBox()
+    start = plot.mapFromScene(box.sceneBoundingRect().center())
+    end = start + QPoint(40,0)
+    target = plot.viewport()
+
+    def move_while_pressed():
+        event = QMouseEvent(QEvent.Type.MouseMove, QPointF(end),
+                            QPointF(target.mapToGlobal(end)), Qt.MouseButton.NoButton,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(target,event)
+
+    before = box.viewRange()
+    qtbot.mousePress(target,Qt.MouseButton.LeftButton,pos=start)
+    move_while_pressed()
+    qtbot.mouseRelease(target,Qt.MouseButton.LeftButton,pos=end)
+    assert box.viewRange() == before
+    anchor, = plot.picking_tool.anchors
+
+    qtbot.mousePress(target,Qt.MouseButton.LeftButton,pos=start)
+    qtbot.wait(plot.PAN_HOLD_MS + 20)
+    move_while_pressed()
+    assert plot.viewport().cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    qtbot.mouseRelease(target,Qt.MouseButton.LeftButton,pos=end)
+    assert box.viewRange() != before
+    assert plot.picking_tool.anchors == [anchor]
+    assert plot.picking_tool.mode == 'manual'
+    # The cross is now set on the viewport only over valid samples; the
+    # surrounding plot widget intentionally keeps its normal cursor.
+    assert plot.cursor().shape() == Qt.CursorShape.ArrowCursor
 
 def test_processing_visual_stack(window):
     from PySide6.QtCore import Qt
@@ -623,12 +747,20 @@ def test_map_follow_cursor_and_compact_header(window,qtbot):
     m=window.track_plot
     assert m.follow and m.follow_button.isChecked()
     assert m.getAxis("left").labelText==m.getAxis("bottom").labelText==""
-    assert [a.text().replace("&","") for a in window.menuBar().actions()]==["File","Edit","View","Picking","Settings","Processing","Cut  Merge"]
+    assert [a.text().replace("&","") for a in window.menuBar().actions()]==["File","Edit","View","Settings","Processing","Cut  Merge","Picking","3D Mode"]
     left=window.workspace_splitter.widget(0)
     assert left.isAncestorOf(window.findChild(QWidget,"topBar"))
     assert not left.isAncestorOf(window.findChild(QWidget,"rightPanel"))
+    assert window.file_selector.parentWidget() is window.channel_selector.parentWidget()
+    top = window.findChild(QWidget,"topBar")
+    assert top.layout().indexOf(window.file_selector) > top.layout().indexOf(window.channel_selector)
+    window.actions["show_picking_toolbar"].trigger()
+    qtbot.wait(30)
+    assert window.picking_group.geometry().right() == top.rect().right()
+    assert window.trace_slider.width() > .7 * window.plot.width()
+    assert window.processing_panel.buttons["delete"].x() > window.processing_panel.buttons["rename"].x()
     side=window.findChild(QWidget,"sideTools")
-    assert any(b.defaultAction() is window.actions["measure_clear"] for b in side.findChildren(QToolButton))
+    assert any(b.defaultAction() is window.actions["clear_annotations"] for b in side.findChildren(QToolButton))
     window.plot.move(zoom=(4,1))
     b=m._last_box
     r=m.getViewBox().viewRange()
@@ -704,7 +836,8 @@ def test_bubbles_import_and_toolbar(window,tmp_path,monkeypatch):
     window.open_rsd()
     assert len(window.session.recordings)==2
     assert window.actions["open_rsd"].text()=="Add Files..."
-    window.file_selector.setCurrentIndex(1)
+    seismic=next(e for e in window.session.entries if str(e.profile.modality)=="Seismics")
+    window.channel_selector.setCurrentIndex(window.channel_selector.findData(seismic.id))
     assert str(window.session.active.profile.modality)=="Seismics"
     assert window.plot.display_geometry.y.label=="TWT (ms)"
     assert window.plot.frame is not None
@@ -715,8 +848,13 @@ def test_bubbles_import_and_toolbar(window,tmp_path,monkeypatch):
     assert window.findChild(QWidget,"sideTools").isAncestorOf(palette)
     assert palette.toolButtonStyle()==Qt.ToolButtonStyle.ToolButtonIconOnly
     assert not palette.icon().isNull()
-    assert window.menuBar().actions()[-1].text()=="Cut && Merge"
-    actions = window.menuBar().actions()[-1].menu().actions()
+    assert window.menuBar().actions()[-2].text()=="&Picking"
+    assert window.menuBar().actions()[-1].text()=="&3D Mode"
+    scene_menu=window.menuBar().actions()[-1].menu()
+    assert scene_menu.actions()==[window.actions['scene3d']]
+    assert window.actions['scene3d'].text()=="Open 3D Viewer"
+    assert window.actions['scene3d'] not in window.menuBar().actions()[2].menu().actions()
+    actions = next(a.menu().actions() for a in window.menuBar().actions() if a.text()=="Cut && Merge")
     assert actions == [window.actions["cut"], window.actions["merge"]]
     assert actions[0].isEnabled() and not actions[1].isEnabled()
 
@@ -749,9 +887,11 @@ def test_dat_and_annotation_controls(window,tmp_path,monkeypatch):
     assert tool.marks()==(mark,)
 
 
-def test_manual_picking_segment_commit_and_cancel(window,qtbot):
+def test_manual_picking_segment_commit_and_cancel(window,qtbot,monkeypatch):
     from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMessageBox, QToolButton
     window.open_demo()
+    window.actions["show_picking_toolbar"].trigger()
     tool=window.plot.picking_tool
     window.actions["pick_manual"].trigger()
     for x,y in [(0,1.25),(6,1.75),(12,1.5)]:tool.select(x,y)
@@ -763,6 +903,27 @@ def test_manual_picking_segment_commit_and_cancel(window,qtbot):
     for x,y in [(0,1.25),(6,1.75),(12,1.5)]:tool.select(x,y)
     qtbot.keyClick(window.plot,Qt.Key.Key_Return)
     assert len(window.session.active.catalog.get(1).picks)==13
+    assert tool.mode == "manual" and window.actions["pick_manual"].isChecked()
+    window.actions["pick_manual"].trigger()
+    assert tool.mode is None and not window.actions["pick_manual"].isChecked()
+    window.actions["pick_manual"].trigger()
+    committed = window.session.active.catalog
+    tool.select(18, 1.75)
+    buttons = {b.defaultAction().objectName(): b for b in window.picking_group.findChildren(QToolButton) if b.defaultAction()}
+    buttons["pick_manualAction"].click()
+    assert tool.anchors and buttons["pick_manualAction"].isChecked()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    buttons["pick_cancelAction"].click()
+    assert tool.anchors
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    buttons["pick_cancelAction"].click()
+    assert not tool.anchors and tool.pending is None
+    assert tool.mode == "manual" and window.session.active.catalog is committed
+    tool.select(18, 1.75)
+    buttons["pick_acceptAction"].click()
+    assert len(window.session.active.catalog.get(1).picks) == 14
+    assert tool.mode == "manual" and not tool.anchors
+    window.actions["undo"].trigger()
     window.actions["undo"].trigger()
     assert not window.session.active.catalog.get(1).picks
 
@@ -811,7 +972,7 @@ def test_seismic_1d_filter_panel(window):
     import numpy as np
     window.open_demo()
     panel=window.processing_panel
-    assert not panel.filter_menu.isEnabled()
+    assert panel.filter_menu.isEnabled()  # RSD exposes native-sample smoothing
     window.profiles.setCurrentRow(4)
     assert panel.filter_menu.isEnabled()
     before=window.plot.frame.data.copy()
@@ -831,7 +992,7 @@ def test_seismic_gain_panel(window):
     import numpy as np
     window.open_demo()
     panel=window.processing_panel
-    assert not panel.gain_menu.isEnabled()
+    assert panel.gain_menu.isEnabled()  # RSD exposes count-domain gain
     window.profiles.setCurrentRow(4)
     assert panel.gain_menu.isEnabled()
     assert not panel.paste_action.isEnabled()
@@ -859,10 +1020,10 @@ def test_bin_utm_dialog_and_cancel(window, tmp_path, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getInt", lambda *a: (12, True))
     monkeypatch.setattr(QInputDialog, "getDouble", lambda *a: (8000., True))
     monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a: ("", False))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a: ("", False))
     window.open_rsd()
     assert not window.session.entries
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a: ("EPSG:32718", True))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a: ("WGS 84 / UTM zone 18S", True))
     window.open_rsd()
     p = window.session.active.profile
     assert p.shape == (12, 10)
@@ -949,7 +1110,8 @@ def test_anchor_history_separate_from_project(window, qtbot, mode, channel):
     entry = window.session.active
     before = entry.catalog
     tool = window.plot.picking_tool
-    window.actions["pick_" + mode].trigger()
+    if tool.mode != mode:
+        window.actions["pick_" + mode].trigger()
     tool.select(0, 1.25)
     tool.select(5, 1.5)
     expected = tuple(tool.pending or ())
@@ -980,7 +1142,11 @@ def test_individual_picking_gui(window, tmp_path, monkeypatch):
     path = str(tmp_path/"one.epick")
     window.actions["add"].trigger()
     count = len(window.session.active.catalog.horizons)
-    monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a:(path,"Active horizon (*.epick)"))
+    def choose_destination(parent, title, suggestion, filters):
+        assert suggestion == f"{window.session.active.path.stem}_{window.session.selected_horizon.label}.epick"
+        assert filters.startswith("Active horizon")
+        return path, "Active horizon (*.epick)"
+    monkeypatch.setattr(QFileDialog,"getSaveFileName",choose_destination)
     monkeypatch.setattr(QFileDialog,"getOpenFileName",lambda *a:(path,""))
     window.save_picking()
     window.load_picking()
@@ -1082,7 +1248,7 @@ def test_deconvolution_undo(window,monkeypatch):
     from echodzpro.processing import Operation
     window.open_demo()
     panel=window.processing_panel
-    assert not panel.filter_menu.isEnabled()
+    assert panel.filter_menu.isEnabled()  # RSD exposes native-sample smoothing
     window.profiles.setCurrentRow(4)
     original=window.plot.frame.data.copy()
     accept_filter(monkeypatch)
@@ -1103,14 +1269,14 @@ def test_migration_panel(window,monkeypatch):
     window.profiles.setCurrentRow(4)
     assert panel.migration_menu.isEnabled()
     original=window.plot.frame.data.copy()
-    monkeypatch.setattr(qt_migration,"configure",lambda *_: None)
+    monkeypatch.setattr(qt_migration,"configure",lambda *_,**__: None)
     panel.add(Operation.KIRCHHOFF)
     assert not panel.history().current.layers
     values=(1480,2,100,0,0,45,1,.5)
     monkeypatch.setattr(QDialog,"exec",lambda dialog:0)
     qt_migration.show_scan(window,panel,Operation.KIRCHHOFF,values,56,[1460,1480])
     assert not panel.history().current.layers
-    monkeypatch.setattr(qt_migration,"configure",lambda *_: values)
+    monkeypatch.setattr(qt_migration,"configure",lambda *_,**__: values)
     panel.add(Operation.KIRCHHOFF)
     assert panel.history().current.layers
     assert not np.array_equal(original,window.plot.frame.data)
@@ -1185,7 +1351,9 @@ def test_seismic_export_dialog(window,tmp_path,monkeypatch):
 
 def accept_filter(monkeypatch,value=None):
     from PySide6.QtWidgets import QDialog,QDialogButtonBox,QAbstractSpinBox
+    original_exec=QDialog.exec
     def run(d):
+        if d.findChild(QDialogButtonBox) is None:return original_exec(d)
         if value is not None:d.findChild(QAbstractSpinBox).setValue(value)
         d.findChild(QDialogButtonBox).button(QDialogButtonBox.Apply).click()
         return d.result()
@@ -1196,9 +1364,9 @@ def test_processing_sheet(window,monkeypatch):
     from PySide6.QtWidgets import QDialog,QDialogButtonBox,QDoubleSpinBox,QSpinBox
     window.open_demo()
     window.profiles.setCurrentRow(4)
-    menu=window.menuBar().actions()[5].menu()
+    menu=next(a.menu() for a in window.menuBar().actions() if a.text().replace("&", "")=="Processing")
     assert [a.text() for a in menu.actions()[:2]]==["1D Filter","2D Filter"]
-    action=next(a for a in menu.actions()[0].menu().actions() if a.text()=="Butterworth Band-pass")
+    action=next(a for a in menu.actions()[0].menu().actions() if a.isVisible() and a.text()=="Butterworth Band-pass")
     def run(d):
         boxes=d.findChildren(QDoubleSpinBox)
         assert len(boxes)==2 and d.findChild(QSpinBox).value()==4
@@ -1244,38 +1412,114 @@ def test_filter_live_and_toolbar(window,monkeypatch):
 
 
 def test_reflector_two_stage(window,qtbot):
+    from PySide6.QtWidgets import QToolButton
     window.open_demo()
     window.profiles.setCurrentRow(4)
+    window.actions["show_picking_toolbar"].trigger()
     window.actions["add"].trigger()
     window.actions["pick_smart"].trigger()
+    buttons = {b.defaultAction().objectName(): b for b in window.picking_group.findChildren(QToolButton) if b.defaultAction()}
+    assert buttons["pick_smartAction"].isChecked() and not buttons["pick_manualAction"].isChecked()
     tool=window.plot.picking_tool
     tool.select(0,1.25)
     tool.select(20,1.5)
     before=window.session.active.catalog
     assert tool.pending is None
-    qtbot.keyClick(window.plot,Qt.Key.Key_Return)
+    buttons["pick_acceptAction"].click()
+    qtbot.waitUntil(lambda: not tool.busy)
     assert tool.pending and any(not b.path().isEmpty() for b in tool.bands)
     assert window.session.active.catalog is before
     qtbot.keyClick(window.plot,Qt.Key.Key_Return)
     assert window.session.active.catalog is not before
+    assert not buttons["pick_smartAction"].isChecked()
     assert not any(b.isVisible() for b in tool.bands)
 
 
-def test_horizon_toolbar(window):
-    from PySide6.QtWidgets import QToolButton,QWidget
+@pytest.mark.parametrize("interrupt", ["escape", "profile", "close"])
+def test_smart_preview_cancel_keeps_project(window, qtbot, monkeypatch, interrupt):
+    from threading import Event
+    from PySide6.QtCore import QTimer
+    import echodzpro.picking.unified as picking
+
+    started, release = Event(), Event()
+    def track(profile, anchors, config, stack, *, check):
+        started.set()
+        while not release.wait(.01):
+            check()
+        return picking.manual_segment(profile, anchors)
+    monkeypatch.setattr(picking, "reflector_segment", track)
+
+    window.open_demo()
+    window.profiles.setCurrentRow(4)
+    entry = window.session.active
+    catalog = entry.catalog
+    tool = window.plot.picking_tool
+    tool.start("smart")
+    tool.select(0, 1.25)
+    tool.select(20, 1.5)
+    qtbot.keyClick(window.plot, Qt.Key.Key_Return)
+    worker = tool._smart_worker
+    try:
+        qtbot.waitUntil(started.is_set)
+        assert tool.busy and window.picking_progress.isVisible()
+        assert not window.actions["pick_accept"].isEnabled()
+        fired = Event()
+        QTimer.singleShot(0, fired.set)
+        qtbot.waitUntil(fired.is_set)
+        qtbot.keyClick(window.plot, Qt.Key.Key_Return)
+        assert tool._smart_worker is worker and tool.pending is None
+        if interrupt == "escape":
+            qtbot.keyClick(window.plot, Qt.Key.Key_Escape)
+        elif interrupt == "profile":
+            window.profiles.setCurrentRow(0)
+        else:
+            window.close()
+        qtbot.waitUntil(lambda: not tool.busy)
+        assert not window.picking_progress.isVisible()
+        assert tool.pending is None
+        assert entry.catalog is catalog
+    finally:
+        release.set()
+
+
+def test_horizon_toolbar(window, monkeypatch):
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QColorDialog, QToolButton,QWidget
     window.open_demo()
     window.profiles.setCurrentRow(4)
     window.actions["show_picking_toolbar"].trigger()
     tools=window.findChild(QWidget,"pickingTools")
     direct=[b.defaultAction() for b in tools.findChildren(QToolButton) if b.defaultAction()]
-    assert direct==[window.actions["pick_manual"],window.actions["pick_smart"]]
+    assert direct==[window.actions[key] for key in ("pick_manual", "pick_smart", "pick_accept", "pick_cancel")]
     assert window.actions["add"].text()=="Add Horizon"
-    assert not window.horizon_selector.itemIcon(0).isNull()
+    assert not window.horizon_color_button.icon().isNull()
+    assert not any("color" in a.text().lower() for a in window.picking_settings_menu.actions())
+    assert window.actions["pick_auto"] not in window.picking_settings_menu.actions()
+    window.actions["lock"].trigger()
+    assert "🔒" in window.horizon_selector.currentText()
+    window.actions["lock"].trigger()
+    assert "🔒" not in window.horizon_selector.currentText()
+    monkeypatch.setattr(QColorDialog, "getColor", lambda *args: QColor("#437182"))
+    window.horizon_color_button.click()
+    assert window.session.selected_horizon.color == "#437182"
     assert not {"undo","redo","stretch_v","shrink_v"} & window.processing_panel.buttons.keys()
     c=window.session.active.catalog
     for _ in range(15):c=c.add()
     assert len(set(h.color for h in c.horizons))==len(c.horizons)
     with pytest.raises(ValueError):c.properties(2,color=c.get(1).color.lower())
+
+
+def test_rsd_menu_visibility_tracks_active_profile(window):
+    window.open_demo()
+    keys = ("compare_rsd", "individual_sidevu", "sidevu_overview")
+    assert all(window.actions[key].isVisible() for key in keys)
+    window.profiles.setCurrentRow(4)
+    assert all(not window.actions[key].isVisible() for key in keys)
+    view = next(a.menu() for a in window.menuBar().actions() if a.text().replace("&", "") == "View")
+    assert not {"Profiles", "Recording inspection", "Horizon details"} & {a.text() for a in view.actions()}
+    assert window.actions["background"] in view.actions()
+    settings = next(a.menu() for a in window.menuBar().actions() if a.text().replace("&", "") == "Settings")
+    assert window.actions["background"] not in settings.actions()
 
 
 @pytest.mark.parametrize("channel",[0,3,4])
@@ -1317,7 +1561,35 @@ def test_layer_selection_colors(window,qtbot):
     qtbot.mouseClick(widget.viewport(),Qt.LeftButton,pos=widget.visualItemRect(item).center())
     row=widget.itemWidget(item)
     assert item.isSelected() and "#b7dcff" in row.styleSheet()
-    assert "#8ce0b9" in row.findChild(QToolButton,"lockedLayerButton").styleSheet()
+    lock=row.findChild(QToolButton,"lockedLayerButton")
+    assert "#8ce0b9" not in lock.styleSheet() and lock.toolTip().startswith('Unlocked')
+    lock.click()
+    row=widget.itemWidget(widget.item(1))
+    lock=row.findChild(QToolButton,"lockedLayerButton")
+    assert lock.toolTip().startswith('Locked')
+    image=lock.icon().pixmap(24,24).toImage()
+    colors=[image.pixelColor(x,y) for y in range(image.height()) for x in range(image.width())]
+    assert any(c.alpha()>100 and c.red()>150 and c.red()>c.green()*1.5 for c in colors)
+    lock.click()
+    row=widget.itemWidget(widget.item(1))
+    assert row.findChild(QToolButton,"lockedLayerButton").toolTip().startswith('Unlocked')
+    from PySide6.QtGui import QIcon
+    original=widget.itemWidget(widget.item(widget.count()-1)).findChild(QToolButton,'lockedLayerButton')
+    img=original.icon().pixmap(24,24,QIcon.Mode.Disabled).toImage()
+    assert not original.isEnabled()
+    assert any((c:=img.pixelColor(x,y)).alpha()>100 and c.red()>150 and c.red()>c.green()*1.5
+               for y in range(img.height()) for x in range(img.width()))
     row.findChild(QToolButton,"visibleLayerButton").click()
     row=widget.itemWidget(widget.item(1))
     assert "#ffad78" in row.findChild(QToolButton,"visibleLayerButton").styleSheet()
+
+
+def test_frequency_spectrum_view_action(window, qtbot):
+    window.open_demo()
+    assert not window.actions["frequency_spectrum"].isEnabled()
+    window.profiles.setCurrentRow(4)
+    assert window.actions["frequency_spectrum"].isEnabled()
+    window.actions["frequency_spectrum"].trigger()
+    dialog = window._spectrum_dialog
+    assert dialog.isVisible()
+    dialog.close()

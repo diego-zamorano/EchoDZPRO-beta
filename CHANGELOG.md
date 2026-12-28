@@ -1,3 +1,731 @@
+# v0.66
+
+- Preserve supported declared 3D vertical and SideVu positions, water level and associated provenance in projects.
+- Apply dropout and Trace QC exclusion operations to trace ranges while preserving protected masks and neighbouring context.
+- Reduce 3D detail overlay preparation time by vectorizing triangles fully inside the selected window.
+
+# v0.65
+
+- Retain detailed 3D curtain tiles while navigating and simplify the initial scene and status display.
+- Add Copernicus terrain download options, water-mask exclusion, display styles and explicit approximate visual overlay.
+- Save supported 3D scene settings and terrain resources with projects, with explicit warnings for unsupported scene elements.
+- Add trace-range processing where supported and retain profile hover information while filter dialogs are open.
+
+# v0.64
+
+- Add actual vertical time-range cropping for seismic and radar profiles under Processing, with verified SEG-Y output and retained pickings.
+
+# v0.63
+
+- Add live drawn spectrum selection, bounded axes, zoom controls and PNG/XLSX export; fit wiggle amplitude to its window.
+
+# v0.62
+
+- Rename the visible seismic file type to Acoustic Seismics; internal identities are unchanged.
+
+# v0.61
+
+- Synchronize the wiggle cursor marker and offer full-trace or main-profile viewport range.
+
+# v0.60.97
+
+- Add File Info and interactive trace Wiggle; extend Frequency Spectrum with trace selection and logarithmic intensity.
+
+# v0.60.96
+
+- Add Make equidistant traces for seismic and radar, including gap preservation and derived SEG-Y export.
+
+## 0.60.95
+
+- Se agrega normalización de trazas por RMS en una ventana de tiempo configurable, con límite de ganancia.
+- V.E usa una estimación de las separaciones GPS medidas cuando hay huecos y señala la aproximación.
+
+## 0.60.94
+
+- En Layers el candado desbloqueado usa el aspecto normal y el bloqueado se muestra en rojo.
+
+## 0.60.93
+
+- En Merge, un clic en la flecha azul o roja cambia la dirección del tramo.
+- Cut y Merge consultan antes de reemplazar SEG-Y y publican los resultados con protección y recuperación de los archivos auxiliares.
+- Al aceptar importar el resultado de Cut o Merge, se selecciona el perfil generado.
+- El picking manual puede abarcar el perfil completo sin el límite anterior de trazas.
+- El cursor de picking solo muestra la cruz sobre muestras válidas del perfil.
+
+## 0.60.92
+
+- Merge asigna el orden por selección y permite invertir intervalos sísmicos y de radar conservando su información por traza.
+- Mute Above admite picking o tiempo fijo y transiciones directas, lineales, coseno o exponenciales; Top Mute deja de ofrecerse en el menú.
+- El visor 3D abre con tracks y nombres de perfiles ocultos; se pueden mostrar desde la escena.
+
+## 0.60.91
+
+- Cut y Merge muestran el archivo y la traza bajo el cursor en el mapa.
+- El mapa satelital recurre a teselas de menor resolución cuando Esri no tiene imágenes al nivel solicitado.
+
+## 0.60.90
+
+- Mute Below admite referencia exclusiva de picking o tiempo TWT fijo, con transición directa, lineal, coseno o exponencial.
+- Picking: carpeta predeterminada junto al perfil, conserva borradores al cambiar color, interpolación conjunta ilustrada y doble clic equivalente a Enter; Add Horizon está en Picking Settings.
+- Layers aprovecha su espacio y mantiene contraste comparable al editar capas existentes, recalculando la cadena completa.
+- Merge ordenado admite perfiles de igual intervalo y origen con distinta longitud, preservando NoData en SEG-Y. La rueda desplaza la tabla y el diálogo dimensiona los nombres.
+
+## 0.60.89
+
+- Añade Remove Trace By — Waveform Similarity con selección visual de múltiples ejemplos, correlación sobre la capa visible y previsualización de coincidencias.
+- Permite retirar trazas sísmicas por ID, cerrar huecos y deshacer/rehacer; conserva coordenadas, picking y procedencia y permite guardar/reabrir el proyecto.
+- Cuando hay filtros visibles, su resultado queda incorporado en el perfil derivado; Undo restaura el estado y las capas anteriores.
+
+## 0.60.88
+
+- Conserva y presenta como NoData las trazas Bubbles TXT cuyo UTC retrocede; informa sus identificadores y no modifica las fuentes.
+- Importación múltiple parcial para todos los formatos: se conservan los archivos válidos y se informan los fallidos.
+- Inferno pasa a ser la paleta predeterminada para RSD; Thermal continúa disponible.
+
+## 0.60.87
+
+- Habilita la edición y el historial del picking automático largo de RSD con presupuesto de historial adaptativo.
+- Mejora la carga y unión de perfiles extensos mediante almacenamiento temporal y admite SEG-Y Rev 2.1 para intervalos de muestreo fraccionarios compatibles.
+- Amplía la capacidad del visor 3D para RSD extensos y añade textura de mayor fidelidad en el canal original activo de 16 bits.
+- Verificación con datos reales Dickson y Pellaifa; consultar la auditoría para alcance y limitaciones.
+
+## 0.60.86
+
+- Improve automatic picking interaction, optional interpolation, filter progress and bounded import and merge workflows.
+- Add 3D cursor-centered orbit, axis view controls, distinct Windows icon and a bounded navigation budget.
+- Seismic SEG-Y Rev 2 and adaptive RSD curtain detail remain unvalidated and are not claimed as complete.
+
+## 0.60.85
+
+- Show project waypoints on small and large maps with active and secondary colors; export the last session waypoint, the current file or the project.
+
+## 0.60.84
+
+- Add session undo and redo for A–B measurements, erasure and endpoint movement; retain chronological history with brush strokes and waypoints.
+
+## 0.60.83 — experimental 3D
+
+- Request bounded, processed seismic detail for the visible 3D window as the camera zooms; retain missing-data masks and cancel stale requests.
+- Restore SonarDZPRO-style pan, orbit and wheel zoom, add viewport navigation controls and use an oblique initial camera.
+- Add a non-pickable relative zero grid where the active display frames permit it, and update the downward-wave main and 3D icons.
+
+## 0.60.82 — experimental 3D
+
+- Consolidate identical visible labels for modalities belonging to the same verified RSD recording; retain independently controlled aliases and visibility.
+
+## 0.60.81 — experimental 3D
+
+- Add independently controlled profile names and navigation tracks to 3D context menus, respecting incompatible vertical frames.
+- Show the original source name separately from a scene-local alias in profile information.
+
+## 0.60.80 — experimental 3D
+
+- Identify Traditional and ClearVu by mode in the 3D layer tree.
+
+## 0.60.79 — experimental 3D
+
+- Retain both SideVu and recorded-bottom layers when a 3D scene contains both; keep incompatible relative frames isolated.
+- Avoid declaring a seismic 3D snapshot stale solely because its active 2D profile changed.
+- Prepare available RSD modes by recording, select the current mode or Traditional by default, and permit an explicitly approximate horizontal SideVu/sonar overlay.
+- Add profile information, scene-local profile names and Fit Scene to the 3D layer context menu.
+- Improve eligible textured seismic navigation conservatively, falling back when coverage or texture cannot be preserved.
+
+## 0.60.78 — experimental 3D
+
+- Restore a full curtain from the context menu of its picking-clipped view.
+- Report trace intervals without a complete picking and check picking-to-curtain trace identity.
+
+## 0.60.77 — experimental 3D
+
+- Add a reversible 3D display cut below a selected per-file picking, available from curtain and category context menus when a compatible picking snapshot is available.
+- Preserve unpicked intervals and disclose them; cut layers are snapshots and are invalidated when the 2D project changes.
+
+## 0.60.76 — experimental 3D
+
+- Fit the newly selected curtain when it replaces an incompatible vertical reference.
+- Disclose that reduced curtain geometry approximates navigation.
+
+## 0.60.75 — experimental 3D
+
+- Enable the native maximize/restore control in live and saved-scene 3D windows.
+- The intermittent native OpenGL failure in repeated complex test scenes remains under investigation.
+
+## 0.60.74 — experimental 3D
+
+- Scale the texture time-axis regularity tolerance to the actual interval and magnitude, including very small axes.
+- Conservatively hide texture footprints that cross missing samples, invalid GPS or navigation-segment boundaries.
+
+## 0.60.73 — experimental 3D
+
+- Omit high-detail seismic texture when a two-velocity model or nonuniform time axis makes linear texture coordinates physically unreliable; retain the existing curtain and show the reason.
+
+## 0.60.72 — experimental 3D
+
+- Add bounded, display-only seismic textures independent of curtain mesh resolution; preserve textures in scene snapshots and clipped views.
+- Refresh the original curtain's palette when filters are removed and synchronize seismic display changes on reopening.
+- Require confirmation before exporting a textured curtain as VTP without its image texture.
+
+## 0.60.71 — experimental 3D
+
+- Add confirmed recorded-bottom lines to an existing 3D scene without replacing it.
+- Start the 3D scene without a basemap and provide light/dark, clipboard and measurement tools beside the layer tree.
+- Show the original file name once per curtain; inspect its processing stack or switch between original and processed data from the context menu.
+- Apply each seismic file's saved palette and display settings, with independent source-based contrast, to its 3D curtain.
+- Distinguish 3D viewer and saved-scene windows with an orange acoustic-wave icon.
+
+## 0.60.70 — experimental 3D
+
+- Add a face-on camera view for individual curtain layers in live and reopened 3D scenes.
+- Refresh changed processing in the retained 3D scene when reopening, while keeping the rest of the session.
+- Replace the top-level 3D menu with one viewer entry and arrange scene tools beside the layer tree.
+- Limit interactive camera orbit, pan and zoom to the visible scene's display bounds.
+
+## 0.60.69 — experimental 3D
+
+- Preserve initial visibility of the active curtain in mixed-modality scenes.
+- Frame the active profile initially when other visible acquisitions are much farther away.
+
+## 0.60.68 — experimental 3D
+
+- Defer viewport readback while background VTK scene work is active, and coordinate it with basemap actor creation.
+- Avoid rendering layer changes before the 3D window is visible.
+
+## 0.60.67 — experimental 3D
+
+- Present VTK frames through a separate Qt viewport on Windows, addressing a black native viewport observed on a real Dickson project.
+- Add a desktop-presentation check and coverage for interaction and retained-window reopening.
+
+## 0.60.58 — experimental 3D
+
+- Add stepwise orbit, pan and zoom camera controls to live and reopened 3D scenes.
+
+## 0.60.57 — experimental 3D
+
+- Avoid an unnecessary first viewport resize when changing visibility in a relative navigation scene.
+
+## 0.60.56 — experimental 3D
+
+- Keep the active-profile legend compact for large projects so it does not crowd out the 3D scene; all profiles remain in the layer tree.
+
+## 0.60.55 — experimental 3D
+
+- Add layer context actions to focus and toggle visibility; live curtains also offer clipping and layer export.
+- Add a reproducible source-build render benchmark for an exported scene.
+
+## 0.60.54 — experimental 3D
+
+- Split consistent cross-profile surface intersections into shared display vertices; reject conflicting heights and overlapping segments with bounded work and cancellation.
+
+## 0.60.53 — experimental 3D
+
+- Give scene layer names more space and keep opacity controls compact in both live and reopened scenes.
+
+## 0.60.52 — experimental 3D
+
+- Add non-destructive curtain clipping in native vertical coordinates; retain source layers and gaps, and document interpolated display edges.
+- Keep trace selection restricted to the source curtain when clipping makes trace provenance ambiguous.
+
+## 0.60.51 — experimental 3D
+
+- Add up to 20 named session-only camera viewpoints to live and reopened scenes. Restoring a viewpoint also restores vertical exaggeration and requires the same visible layers and vertical reference.
+- Apply the same exaggeration and reference checks to the existing single camera viewpoint.
+
+## 0.60.50 — experimental 3D
+
+- Keep the satellite plane visible when disabling RSD overlay after switching to a compatible navigation layer; disclose the plane's −0.01 m visual offset in the confirmation.
+
+## 0.60.49 — experimental 3D
+
+- Add an explicitly confirmed RSD-bottom and satellite overlay on an arbitrary transducer-relative plane; it is not terrain, bathymetry, water level, or an absolute datum.
+- Connect valid aligned four-tile DEM junctions conservatively, preserving NoData and documenting the visual interpolation.
+
+## 0.60.48 — experimental 3D
+
+- Join aligned, same-resolution Copernicus tile borders with display triangles only where all contributing elevations are valid; incompatible borders stay open with a warning.
+- Verify a real RSD navigation track against synthetic georeferenced DEM and imagery without sending project coordinates online.
+
+## 0.60.47 — experimental 3D
+
+- Strengthen the synthetic 3D diagnostic to verify the terrain and orientation indicator independently in the framebuffer.
+
+## 0.60.46 — experimental 3D
+
+- Add a camera-following, optional X/Y/Z orientation indicator to live and reopened 3D scenes; its vertical axis does not imply a datum.
+- Preserve the rejection of ambiguous trace selections when adjacent real GPS positions coincide.
+
+## 0.60.45 — experimental 3D
+
+- Avoid surface triangles that connect non-consecutive unshared points of the same curved profile; this is a conservative interpolation constraint, not geological validation.
+- Verify the constrained geometry and its provenance after scene export and import.
+
+## 0.60.44 — experimental 3D
+
+- Place all 3D entry points in a dedicated menu next to Picking.
+- Move the scene and terrain controls above the viewer, with scrollable rows and the layer tree on the left, inspired by SonarDZPRO.
+- Add an integration check using a real RSD and explicitly synthetic terrain; this does not validate actual elevations or bathymetry.
+
+## 0.60.43 — experimental 3D
+
+- Recorded RSD bottom lines require an explicit depth-below-transducer interpretation; gaps remain gaps. Optional per-recording placement uses a documented constant transducer height and matching datum, retaining original relative lines.
+- Placed lines can form an estimated surface, coexist with a documented water plane and terrain, and support measurements, sections and profile selection with trace validation.
+- Scene and VTP exports document local XY offsets; scene archives and images retain visible terrain and imagery attribution. Source acquisitions remain unchanged.
+- Experimental only: no per-ping transducer elevation or verified real bathymetric surface is inferred. See docs/scene3d_prototype.md and docs/auditoria_v0_60_43.md.
+
+## 0.60.42
+
+- Interpolate GPR horizons only when their time zero and relative-depth model are explicit; keep the resulting surface in the radar reference frame.
+
+## 0.60.41
+
+- Compare up to two compatible 3D surfaces along one section, keeping separate quality flags and recording unassigned local XY origins.
+
+## 0.60.40
+
+- Extract a 3D section from a selected terrain or interpolated surface, with gap-aware preview and reference-preserving CSV export.
+
+## 0.60.39
+
+- Retain up to 200 simultaneous 3D measurements, clear them together and include them in scene archives.
+
+## 0.60.38
+
+- Keep completed 3D measurements visible and metric when vertical exaggeration changes; cancel only unfinished endpoint selections.
+
+## 0.60.37
+
+- Include the completed 3D measurement as a read-only metric line and label in scene interchange exports.
+
+## 0.60.36
+
+- Require at least two profile horizons for surface interpolation; reject repeated profile identities and keep gap selection explicit.
+
+## 0.60.35
+
+- Preserve the 3D camera and vertical exaggeration on refresh when the local coordinate frame is unchanged. Other 3D-only work is not transferred.
+
+## 0.60.34
+
+- Refresh a connected 3D scene from 2D while keeping the previous viewer open until its replacement is ready.
+
+## 0.60.33
+
+- Warn when the connected 2D project differs from the 3D snapshot, including in exported PNG captions.
+
+## 0.60.32
+
+- Safely synchronize the active 2D profile only when the 3D controller supports it.
+
+## 0.60.31
+
+- Synchronize the active 2D profile indicator with the existing 3D snapshot without changing visibility or the camera.
+
+## 0.60.30
+
+- Bind mixed-project SideVu projections to their own source track for 3D profile selection and live 2D cursor visibility.
+
+## 0.60.29
+
+- Refresh vertical-reference notices after switching isolated layers, and include water-level captions only when visible in exported PNG images.
+
+## 0.60.28
+
+- Export the complete visible 3D viewport to a bounded, annotated PNG at up to twice the display resolution.
+
+## 0.60.27
+
+- Select and project a loaded SideVu recording in a mixed 3D project without switching the active profile.
+
+## 0.60.26
+
+- Preserve Traditional and ClearVu layers in mixed 3D projects with per-channel contrast and identity.
+- Wait for queued worker completion before closing 3D graphics resources.
+
+## 0.60.25
+
+- Preserve source trace indices on 3D curtains and center the connected 2D profile when an unambiguous hit is validated.
+
+## 0.60.24
+
+- Validate scene interchange limits before committing an archive, preserving existing destinations on failure.
+
+## 0.60.23
+
+- Add an isolated synthetic Qt/VTK framebuffer diagnostic for Windows.
+- Correct terrain imagery descriptions after changing layer visibility.
+
+## 0.60.22
+
+- Refine terrain display meshes for bounded imagery sampling; preserve original DEM and coverage gaps.
+- Exclude unsupported single-line triangles from multi-line horizon surfaces.
+
+## 0.60.21
+
+- Add an explicitly documented water-level reference plane, isolated from incompatible vertical frames.
+
+## 0.60.20
+
+- Add explicitly confirmed, display-only alignment of surface-relative airborne radar to valid DEM faces.
+
+## 0.60.19
+
+- Show airborne radar in a surface-relative equivalent-distance frame when its explicit 2D surface reference is active, retaining gaps.
+
+## 0.60.18
+
+- Preserve usable terrain and Esri imagery when coverage is partial; show uncertain faces neutrally and record imagery provenance.
+
+## 0.60.17
+
+- Focus the 3D camera on selected visible layers or groups in live scenes and reopened snapshots.
+
+## 0.60.16
+
+- Show seismic curtains and horizons with the selected trace-local water and sediment velocity model, retaining gaps and provenance.
+
+## 0.60.15
+
+- Center the 2D view on an original trace selected on 3D navigation when the match is reliable.
+
+## 0.60.14
+
+- Add explicit selection of visible 3D profiles and confirmed navigation to 2D; reject stale project references.
+
+## 0.60.13
+
+- Link the active 2D profile cursor to the matching 3D navigation position using exact trace coordinates.
+- Hide the cursor for missing GPS, incompatible references or changed source snapshots.
+
+## 0.60.12
+
+- Load Esri imagery asynchronously on an explicitly relative 3D display plane when a geographic CRS and the satellite basemap are enabled.
+- Preserve terrain/reference separation and avoid inventing elevation; retain the offline viewer when imagery is unavailable.
+
+## 0.60.11
+
+- Display project waypoints and labels in the 3D navigation or SideVu plane, with explicit source and reference metadata.
+- Preserve waypoint labels in exported scene snapshots and restore them in the archive viewer.
+
+## 0.60.10
+
+- Add 3D camera presets and a session-only viewpoint bookmark in live and archived scenes.
+- Fix cumulative camera rotation on repeated reset; validate a real matching manual seismic picking.
+
+## 0.60.9
+
+- Select one explicit continuous segment per horizon for experimental surface interpolation.
+- Retain matching line intersections and reject conflicting elevations; document selected sources.
+
+## 0.60.8
+
+- Reopen exported 3D scene snapshots as independent read-only views without requiring a 2D project.
+- Validate archive integrity, provenance and bounded VTK geometry before opening; restore camera, visibility, colors and visual exaggeration.
+
+## 0.60.7
+
+- Add processed airborne radar curtains using the existing native-grid and segmented processing paths.
+- Keep original and processed layers separate and preserve explicit, unverified delay interpretations.
+
+## 0.60.6
+
+- Allow SideVu 3D plan projection from recorded bottom or a compatible downward-channel horizon, including picking files.
+- Preserve unique clock matching, missing pings and explicit picking provenance.
+
+## 0.60.5
+
+- Export experimental 3D snapshot interchange archives with native VTP layer parts, references, visual matrices and camera settings.
+- Verify VTP data and archive hashes before atomic replacement.
+
+## 0.60.4
+
+- Show processed Traditional and ClearVu curtains using the native-ping 2D display processing path.
+- Prevent simultaneous coincident original and processed curtains in isolated radar and sonar frames.
+
+## 0.60.3
+
+- Add experimental horizon surfaces, GPR and sonar horizons, processed GPR curtains and native VTP layer export.
+- Preserve vertical reference separation, NoData and original acquisition data.
+
+## 0.60.2
+
+- Add display-only 3D processed seismic curtains, seismic horizons, GPR and airborne instrumental views, and recorded-bottom SideVu projections.
+- Add isolated Traditional and ClearVu acoustic-range views and 3D vertical exaggeration.
+- Synchronize runtime and package version metadata.
+
+## 0.60.1
+
+- Experimental 3D scene layers, seismic ORIGINAL curtains and explicit vertical placement.
+- Local or Copernicus terrain and default Esri imagery, with bounded loading and explicit reference limitations.
+- Terrain and relative profiles remain separate unless the user documents a shared vertical reference.
+
+## 0.60.0
+
+- Add an experimental, isolated VTK 3D navigation viewer with local metric coordinates, bounded geometry, explicit relative Z and preserved navigation gaps.
+
+## 0.59.62
+
+- Replace the picking eraser with a screen-sized circular brush. Resize it with + / - and erase the active horizon with an undoable click or drag.
+
+## 0.59.61
+
+- Move horizontal axis selection to Settings and verify exaggeration, picking, GPS gaps and measurements when switching between traces and distance.
+- Remove the individual SideVu, paired overview and recorded-bottom display options from View.
+
+## 0.59.60
+
+- Make new horizon colors contrast with the active palette and display picking previews in the selected horizon color.
+- Restore the selected history state with one click, including the visible picking.
+- Save session-only checkpoints from History; restore them independently of normal history eviction and preserve a backup before restoration.
+- Filter the recording selector by the active type and show newly imported recordings of a different type.
+
+## 0.59.59
+
+- Remove SideVu capture and enhancement, including its local and online AI components. The normal profile capture remains available.
+
+## 0.59.58
+
+- Clarify airborne gain timing; add airborne deconvolution and GPS-segmented 2D filters under validated header constraints.
+- Export original or processed sonar PNG and SideVu plans with processing provenance.
+
+## 0.59.57
+
+- Allow additional screen-axis contraction after two presses at the full extent; display V. E.
+
+## 0.59.56
+
+- Add the exact Inferno LUT and persistent custom RGB palette import from JSON and CSV.
+
+## 0.59.55
+
+- Add radar interval export and compatible radar and RSD merge workflows.
+
+## 0.59.54
+
+- Export an RSD interval with all native channels and verify the resulting records.
+
+## 0.59.53
+
+- Smart Picking follows the selected processed layer for seismic peak modes and RSD.
+
+## 0.59.52
+
+- Validate uniform radar time grids and map sub-sample picks to the native axis.
+
+## 0.59.51
+
+- Wait for the current viewport before capturing, and protect the project during worker shutdown.
+
+## 0.59.50
+
+- Propagate viewport cancellation through spatial filters and migration.
+
+## 0.59.49
+
+- Render spatial-filter viewport updates in a cancellable background worker.
+
+## 0.59.48
+
+- Distinguish the active map track from lighter secondary tracks by acquisition type.
+
+## 0.59.47
+
+- Accelerate accurate spatial averaging with bounded blocks and cancellation checks.
+
+## 0.59.46
+
+- Improve spatial averaging numerical accuracy for extreme amplitudes; large windows can be slower.
+
+## 0.59.45
+
+- Add GPS-segmented trace differences for variable-delay SEG-Y, preserving missing support.
+
+## 0.59.44
+
+- Preserve geodesic vector behavior for single-pair coordinates without deprecated scalar coercion.
+
+## 0.59.43
+
+- Explain picking source mismatches without modifying the active catalog.
+
+## 0.59.42
+
+- Allow valid mixed-batch recordings to load when an RSD fails, with an explicit failure report.
+
+## 0.59.41
+
+- Correct provenance labels when exporting cuts with previously baked processing.
+
+## 0.59.40
+
+- Export variable-delay SEG-Y cuts with native trace timing, transactional readback and explicit provenance limitations.
+
+## 0.59.39
+
+- Thicker map tracks and an explicitly modeless, smaller auxiliary map window.
+
+## 0.59.38
+
+- Disclose coordinate-reference preservation limits for variable-delay SEG-Y exports.
+
+# EchoDZPRO v0.59.37 RC38
+
+- Energy decay y Gain function para SEG-Y con retardos variables usando el tiempo registrado; recorte y previsualización preservan geometría.
+
+# EchoDZPRO v0.59.36 RC37
+
+- Migración sísmica Kirchhoff y suma de difracción para SEG-Y con retardos variables y referencia temporal firmada.
+
+# EchoDZPRO v0.59.35 RC36
+
+- Ganancia sísmica por distancia: guarda la referencia de coordenadas de cada perfil y la reproduce al reabrir.
+
+# EchoDZPRO v0.59.34 RC35
+
+- Filtros Running mean X y Subtract running mean X con segmentación GPS y límite configurable por capa.
+
+# EchoDZPRO v0.59.33 RC34
+
+- SEG-Y con retardos variables: AGC, normalización por traza y ganancia por distancia cuando existe referencia métrica completa.
+
+# EchoDZPRO v0.59.32 RC33
+
+- SEG-Y con retardos por traza: exportación de capa procesada cuando sus ventanas originales están completas; ganancia y desplazamiento escalares.
+
+# EchoDZPRO v0.59.31 RC32
+
+- Lectura SEG-Y .seg con retardos por traza alineables, soporte de tiempos negativos y copia fiel del original; operaciones no validadas permanecen restringidas.
+
+# EchoDZPRO v0.59.30 RC31
+
+- SideVu en planta: seleccionar horizonte del proyecto o archivo .epick compatible. Smart Picking calcula tras Enter con dos anclas y muestra progreso cancelable.
+
+# EchoDZPRO v0.59.29 RC30
+
+- Mapa: tracks de RSD, sísmica, GPR y radar aéreo con colores y leyenda, vista conjunta y mapa grande no modal con cursor sincronizado.
+
+# EchoDZPRO v0.59.28 RC29
+
+- Importación múltiple RSD: se conservan los archivos válidos y se informan los errores por archivo; la cancelación sigue siendo atómica.
+
+# EchoDZPRO v0.59.27 RC28
+
+- KMZ de interpretación RSD: fondo y horizontes como líneas por tramos en lugar de un pin por traza; datos completos en CSV dentro del KMZ.
+
+# EchoDZPRO v0.59.26 RC27
+
+- Smart Picking RSD: usa fondo de sonda como guía cuando concuerda con las anclas; conserva huecos sin eco.
+- Admite arrastrar archivos locales o un proyecto a la ventana principal.
+
+# EchoDZPRO v0.59.25 RC26
+
+- AI Online disponible dentro de Method.
+- Cuenta y token cifrados para el usuario de Windows y esta versión.
+
+# EchoDZPRO v0.59.24 RC25
+
+- SideVu: opción experimental de ilustración IA en línea con cuota gratuita de Cloudflare, activada por el usuario.
+
+# EchoDZPRO v0.59.23 RC24
+
+- Captura SideVu: opciones de IA local Real-ESRGAN y Real-ESRNet, una o dos pasadas.
+- Escala inicial RSD: aplica 2× cuando llega la calibración GPS.
+- Etiqueta A–B con un decimal y unidad.
+- Iconos de bloqueo, selección de intensidad y restablecimiento en Palette.
+- Captura mejorada completa con el encuadre y dimensiones de la captura principal.
+
+# EchoDZPRO v0.59.22 RC23
+
+- Block Palette congela colores y niveles mientras se desplaza o cambia de perfil.
+
+# EchoDZPRO v0.59.21 RC22
+
+- SideVu: seleccionar una zona para ajustar los extremos de intensidad de la paleta.
+- Exportar la captura mejorada con al menos el ancho de la vista principal.
+
+# EchoDZPRO v0.59.20 RC21
+
+- RSD: relación Y/X inicial de 2× cuando los datos permiten calcularla.
+
+# EchoDZPRO v0.59.19 RC20
+
+- SideVu: contraste automático relativo a la ventana visible, con umbral de sombras ajustable.
+- Mejora de captura SideVu mediante reducción de ruido y contraste local acotado.
+
+# EchoDZPRO v0.59.18 RC19
+
+Add SideVu snapshot enhancement with local noise reduction and adjustable contrast.
+
+# EchoDZPRO v0.59.17 RC18
+
+Enable SideVu Y/X ratio, combined exports and named coordinate-system selection; improve A-B measurement interaction.
+
+# EchoDZPRO v0.59.16 RC17
+
+Use a gear icon for Picking Settings.
+
+# EchoDZPRO v0.59.15 RC16
+
+Load editable instrument-recorded RSD bottom into P1, preserving existing picks.
+
+# EchoDZPRO v0.59.14 RC15
+
+Add experimental two-medium airborne diffraction migration using frozen surface picking and confirmed flight height.
+
+# EchoDZPRO v0.59.13 RC14
+
+Explain GPR antenna separation and retained time origin with an interactive migration diagram.
+
+# EchoDZPRO v0.59.12 RC13
+
+Add constant-velocity Kirchhoff-type migration for ground radar.
+
+# EchoDZPRO v0.59.11 RC12
+
+Add RSD native-sample smoothing, a seismic and radar spectrum viewer, and improve migration across GPS gaps.
+
+# EchoDZPRO v0.59.10 RC11
+
+Confirm GPR acquisition settings, improve radar tracking and migration, synchronize filter naming and multi-file scope, and export layers including radar SEG-Y revision 2.1.
+
+# EchoDZPRO v0.59.9 RC10
+
+Confirm report-backed GPR settings, improve radar display and tracking, update waypoint exports and refine contextual picking controls.
+
+# EchoDZPRO v0.59.8 RC9
+
+Open the verified Cipreses A1 GPR acquisition without asking for its report-backed geometry; do not infer the interval from trace length for unverified files.
+
+Allow entering a GPR sample interval in nanoseconds or sampling frequency in MHz, with reciprocal conversion.
+
+# EchoDZPRO v0.59.7 RC8
+
+Use temporary disk storage automatically for multiple recordings and project reopening. Check available disk space before RSD decoding.
+
+Order RSD channels by modality, simplify the profile notice, place Picking last in the menu and allow setting the Y/X ratio from the indicator.
+
+# EchoDZPRO v0.59.6 RC7
+
+Add the selected application icon and launch the graphical application without a console. A separate CLI preserves diagnostics.
+
+# EchoDZPRO v0.59.5 RC6
+
+Improve Cut and Merge interval selection, map navigation, annotation tools and picking interactions. See docs/auditoria_v0_59.md.
+
+# EchoDZPRO v0.59.4 RC5
+
+Reorganize the workspace, add a physical distance view and revise Cut and Merge. See docs/auditoria_v0_59.md.
+
+# EchoDZPRO v0.59.3 RC4
+
+Improve picking workflow, filtered display contrast, map track tooltips, filter dialogs and viewport rendering. See docs/auditoria_v0_59.md for validation and limitations.
+
+# EchoDZPRO v0.59.2 RC3
+
+- Reject project destinations that resolve to a ReflexW companion header or share its file identity through a hard link.
+- Revalidate ReflexW companion header SHA-256 hashes after all project profiles are decoded.
+- Resolve the project destination directory before calculating relative recording paths and writing the project.
+
+See docs/auditoria_v0_59.md.
+
 # EchoDZPRO v0.59.1 RC2
 
 Reject damaged Echo SEG-Y headers, support large valid extensions and revalidate source identity before project replacement. See docs/auditoria_v0_59.md.
@@ -423,3 +1151,37 @@ Cut & Merge > Cut seismic interval retains a contiguous 1-based range of the act
 ## v1.00 — functional inventory
 - Audited MATLAB v3.122 source inventory and scope; 101 requirements, 948 modules, 31 processing dispatch types.
 - No scientific readers, algorithms or GUI were migrated.
+## 0.60.59 — experimental 3D
+
+- Export interpolated surfaces as georeferenced GeoTIFF grids with pixel-centre sampling, quality flags and explicit vertical reference; vertical display exaggeration is removed.
+
+## 0.60.60 — experimental 3D
+
+- Add a separate packaged diagnostic for surface GeoTIFF export, reference, gaps and unexaggerated actor transforms.
+
+## 0.60.61 — experimental 3D
+
+- Add non-destructive layer-name search to the live and reopened 3D scene trees.
+
+## 0.60.62
+
+- Track long seismic intervals in bounded blocks joined at user-selected anchors; present Smart Picking errors visibly while preserving the draft.
+
+## 0.60.63 — experimental 3D
+
+- Open 3D scenes maximized and retain them on window close while the 2D project remains open.
+- Move layer and category opacity controls to the context menu.
+- Permit larger bounded processed seismic curtain snapshots and schedule a redraw after showing or restoring the 3D window.
+
+## 0.60.64
+
+- Distinguish the main modality selector with readable colours and simple modality icons.
+
+## 0.60.65
+
+- Show documented channel frequencies next to the recording name instead of in the file-type selector.
+
+## 0.60.66
+
+- Use a neutral modality selector, shorten channel labels, and remove the redundant combined SideVu suffix.
+

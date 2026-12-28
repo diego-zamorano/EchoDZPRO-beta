@@ -1,0 +1,9 @@
+# v0.60.16 — Cortinas sísmicas con dos velocidades
+
+La escena 3D admite el modelo configurado en Seismic display settings con velocidad de agua, velocidad de sedimento y un horizonte de fondo Pn. Para cada traza se estima la profundidad desde el origen de tiempo con d = (min(t, tb) × vw + max(0, t − tb) × vs) / 2000, usando tiempos en milisegundos y velocidades en m/s. La misma conversión se aplica a las cortinas ORIGINAL y PROCESSED y a los horizontes. El modelo y el horizonte de fondo quedan en el nombre o procedencia de la capa y en la procedencia de superficies interpoladas.
+
+Si falta el picking de fondo, la geometría deja un hueco; tampoco se unen extremos de una vista reducida que contengan un hueco entre sí. Si no existe el horizonte indicado, no se sustituye por una velocidad constante. La geometría de vista previa puede estar reducida y no es una malla de cálculo ni medición batimétrica. La altura cero sigue siendo relativa y no implica nivel de agua ni datum. Los valores de velocidad son hipótesis seleccionadas por el usuario y no una validación geológica. Se conservan los archivos y el picking originales.
+
+El visor 3D permanece experimental; su estabilidad, superficies con horizontes reales independientes y referencia física del radar aéreo requieren validación adicional.
+
+Validación: 211 pruebas 3D aprobadas, incluidas geometría sintética con huecos, ambas capas, horizontes, procedencia en superficie, VTK y cálculo contra un picking manual y un perfil reales de Dickson con hashes conservados. Regresión 2D seleccionada: 100 aprobadas y una omitida por no haberse suministrado el ZIP histórico. El ejecutable empaquetado abrió una escena sintética con metadatos de dos velocidades, confirmó el cursor entre procesos y pasó Verify_Windows en este equipo; no se ha probado la nueva configuración completa en otro PC. Pyqtgraph emitió una advertencia de desconexión de señal al finalizar las pruebas 3D.

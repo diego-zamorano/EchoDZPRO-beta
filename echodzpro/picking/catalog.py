@@ -32,6 +32,11 @@ class Provenance(StrEnum):
     AUTOMATIC = "automatic"
     IMPORTED = "imported"
 
+def signed_time_allowed(profile):
+    return (profile.modality is Modality.AIRBORNE or
+            (profile.modality is Modality.SEISMICS and profile.source.stream == "segy:section"
+             and getattr(profile, "segy_delays_ms", None) is not None))
+
 
 def number(value, label, *, nonnegative=True):
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
@@ -60,7 +65,7 @@ class Pick:
     @classmethod
     def for_profile(cls, profile, value, provenance=Provenance.MANUAL, uncertainty=None):
         """Construct a pick in the profile's canonical coordinates."""
-        return cls(value, provenance, uncertainty, _signed_time=profile.modality is Modality.AIRBORNE)
+        return cls(value, provenance, uncertainty, _signed_time=signed_time_allowed(profile))
 
 
 _PALETTE = ("#00B9D6", "#F09A24", "#D94E9A", "#44B865", "#9064DF", "#E24E4E", "#337DC9", "#C3AD24")
@@ -145,7 +150,7 @@ class PickingCatalog:
         known = vals[ix]
         if not len(ix):
             raise ValueError("Picking requires known coordinates.")
-        if profile.modality is not Modality.AIRBORNE and np.any(known < 0):
+        if not signed_time_allowed(profile) and np.any(known < 0):
             raise ValueError("Picking requires nonnegative known coordinates.")
         if len(known) > 1 and known[0] > known[-1]:
             ix, known = ix[::-1], known[::-1]
@@ -184,10 +189,12 @@ class PickingCatalog:
         return self._copy(horizons=tuple(horizon if h.id == horizon.id else h for h in self.horizons),
                           revision=self.revision+1)
 
-    def add(self, name=None):
+    def add(self, name=None, *, color=None):
         id = index(self.next_id, "Next horizon ID")
         h = _new_horizon(id, f"Horizon {id}" if name is None else name, Role.HORIZON)
-        h=replace(h,color=distinct_color(h.color,self.horizons))
+        if color is not None and (not isinstance(color, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", color)):
+            raise ValueError("Color must be #RRGGBB.")
+        h=replace(h,color=distinct_color(color or h.color,self.horizons))
         return self._copy(horizons=self.horizons+(h,), active_id=id,
                           next_id=id+1, revision=self.revision+1)
 

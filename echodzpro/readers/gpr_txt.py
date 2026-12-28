@@ -17,6 +17,25 @@ _HEADER = re.compile(
 )
 _HEX = re.compile(rb"[0-9a-fA-F]+")
 
+# The acquisition report identifies Cipreses A1 as 1024 samples at 80 MHz.
+# A content identity, not a filename or trace length, binds that evidence to
+# the exact recording. Other files still require their own acquisition settings.
+_KNOWN_ACQUISITIONS = {
+    (8251193, "52f7bdebb2b41ee0e1355d45d7f50f70bc4dcbe837539e152d6a6ea55e57358b"): (1024, 12.5),
+}
+
+
+def known_acquisition(source):
+    candidates = [(digest, settings) for (size, digest), settings in _KNOWN_ACQUISITIONS.items()
+                  if size == source.size]
+    if not candidates:
+        return None
+    digest = source.sha256()
+    for expected, (samples, dt_ns) in candidates:
+        if digest == expected:
+            return dict(samples=samples, dt_ns=dt_ns, gps_crs=None, expected_sha256=digest)
+    return None
+
 
 @dataclass(frozen=True)
 class GprRecording:
@@ -120,13 +139,21 @@ def import_gpr(path, *, options, token=None, progress=None, max_profile_bytes=51
     options = options or {}
     settings = options.get("dat_metadata",options)
     if (not isinstance(settings,dict) or not {"samples","dt_ns"} <= settings.keys()
-            or settings.keys()-{"samples","dt_ns","gps_crs"}):
+            or settings.keys()-{"samples","dt_ns","gps_crs","expected_sha256"}):
         raise InvalidRecording("GPR requires samples per trace and interval in ns.")
+    settings = dict(settings)
+    expected = settings.pop("expected_sha256", None)
     callback = (lambda n,total: progress("Reading GPR TXT",n,total)) if progress else None
     result = read_gpr_txt(path,token=token,progress=callback,max_profile_bytes=max_profile_bytes,**settings)
     p = result.profile
+    if expected is not None and p.source.sha256 != expected:
+        raise SourceChanged("GPR source changed after acquisition settings were identified.")
     entry = Entry.create("gpr-"+p.source.sha256+":gpr:txt",path,p)
     notes = []
+    if expected is not None and any(
+            digest == expected and geometry == (settings["samples"], settings["dt_ns"])
+            for (_, digest), geometry in _KNOWN_ACQUISITIONS.items()):
+        notes.append("GPR acquisition settings: Cipreses 2024 report, matched by source SHA-256.")
     if result.partial:
         notes.append(f"GPR: {len(result.partial)} partial traces retained with missing samples.")
     if result.rejected:

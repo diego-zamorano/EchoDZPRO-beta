@@ -81,3 +81,47 @@ def test_experimental_double_precision_and_limits():
     np.testing.assert_equal(result[:,4],np.nanmean(traces,axis=0).astype(np.float32))
     with pytest.raises(ValueError):
         m.migrate(a,.000125,x,np.ones(9,int),angle=25,**options)
+
+@pytest.mark.parametrize("model,offset", [("zero", 0.), ("absolute", 20.), ("relative", 20.)])
+@pytest.mark.parametrize("antialias", [False, True])
+def test_kirchhoff_focus_with_nonzero_origin(model, offset, antialias):
+    """Independent point diffractor travel times, including acquisition delay."""
+    x = np.arange(-50., 51., 2.)
+    velocity, depth, dt, origin = 1500., 75., .0005, .04
+    t = origin + np.arange(500)*dt
+    arrival = (np.hypot(depth, x-offset/2) + np.hypot(depth, x+offset/2))/velocity
+    if model == "relative":
+        arrival -= offset/velocity
+    q = (t[:, None]-arrival)/.002
+    data = (1-2*q*q)*np.exp(-q*q)
+    result = m.migrate(data, dt, x, np.ones(len(x), dtype=int), velocity=velocity,
+                       aperture=40., method="kirchhoff", model=model, offset=offset,
+                       origin=origin, antialias=antialias)
+    r, c = np.unravel_index(np.nanargmax(result), result.shape)
+    assert abs(x[c]) <= 2.
+    assert abs(t[r]-arrival[len(x)//2]) <= .001
+
+
+def test_seismic_migration_does_not_cross_known_gps_gap_with_nominal_spacing():
+    from echodzpro.domain import Axis, NativeCoordinates, Profile, SourceIdentity
+    coords = NativeCoordinates([0., 1., 2., np.nan, 4., 5., 6.],
+                               [0., 0., 0., np.nan, 0., 0., 0.], x_unit="m", y_unit="m")
+    p = Profile(source=SourceIdentity("a"*64, "test"), modality="Seismics",
+                amplitudes=np.ones((64, 7)), record_ids=np.arange(7),
+                amplitude_unit="counts", coordinates=coords,
+                sample_axes=[Axis("two_way_time", np.arange(64)*.125, "ms")])
+    x, segments, _, _ = m.geometry(p, (1500., 10., 2., 0., 0., 0., 0., 1.))
+    np.testing.assert_equal(segments, [1, 1, 1, 2, 3, 3, 3])
+    assert x[4]-x[2] == 2.
+
+@pytest.mark.parametrize("coordinates", ["none", "missing"])
+def test_seismic_nominal_spacing_without_gps_remains_usable(coordinates):
+    from echodzpro.domain import Axis, NativeCoordinates, Profile, SourceIdentity
+    c = None if coordinates == "none" else NativeCoordinates(
+        np.full(7, np.nan), np.full(7, np.nan), x_unit="m", y_unit="m")
+    p = Profile(source=SourceIdentity("a"*64, "test"), modality="Seismics",
+                amplitudes=np.ones((64, 7)), record_ids=np.arange(7),
+                amplitude_unit="counts", coordinates=c,
+                sample_axes=[Axis("two_way_time", np.arange(64)*.125, "ms")])
+    _, segments, _, _ = m.geometry(p, (1500., 10., 2., 0., 0., 0., 0., 1.))
+    np.testing.assert_equal(segments, np.ones(7))

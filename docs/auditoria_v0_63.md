@@ -1,0 +1,7 @@
+# Auditoría v0.63
+
+Spectrum: selección directa sobre el perfil con cuatro vértices, cálculo vivo cancelable y descarte de resultados obsoletos, ejes restringidos a frecuencias y densidad física no negativas, controles de escala por rueda y botones, exportación PNG y libro XLSX de valores de PSD y contexto. La escala logarítmica omite valores cero. La selección en coordenadas relativas a superficie de radar aéreo no se habilita porque no corresponde al tiempo instrumental; perfil completo y traza sí. Un cambio de procesamiento invalida el resultado anterior. El XLSX se verificó por apertura con Microsoft Excel. El Wiggle ajusta su amplitud horizontal a la ventana y al intervalo visible sin cambiar muestras.
+
+Diagnóstico del TXT bp_trz_2024-01-19_10-59-05: 331 trazas y 2.621.520 muestras coinciden exactamente con decodificación escalar independiente. Las diagonales existen en los datos. La banda de aproximadamente 217 Hz es compatible con interferencia pero no identifica su origen; tampoco se excluyen todos los efectos de render. El SHA-256 no cambió. Informe y scripts independientes en analisis_105905, fuera del paquete.
+
+Regresión: 166 aprobadas y una omitida por datos no configurados; esa prueba se ejecutó posteriormente con los archivos reales y pasó. PSD de 32 trazas del TXT 10-59-05 con FFT 100–700 Hz calculada con éxito, máximo a 218,75 Hz para esa ventana y resolución; fuente inalterada.

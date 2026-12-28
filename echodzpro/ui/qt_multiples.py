@@ -68,7 +68,7 @@ class MultipleOverlay:
         self.catalog = e.catalog
         for values,color,size in [(expected,"#52dbff",3),(hits,"#ff4ea8",6)]:
             j,k = np.nonzero(np.isfinite(values))
-            item = pg.ScatterPlotItem(g.x.origin+g.x.step*j,values[j,k]/factor,
+            item = pg.ScatterPlotItem(g.x.coordinate(j),values[j,k]/factor,
                                       size=size,pen=None,brush=color,symbol="o")
             item.setZValue(22)
             plot.addItem(item,ignoreBounds=True)

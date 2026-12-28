@@ -12,6 +12,40 @@ def profile(mod="Seismics",shape=(8,12),sample=None,trace=(),mask=None):
         record_ids=np.arange(shape[1])+100,amplitude_unit="counts",sample_axes=sample,
         trace_axes=trace,valid_mask=mask)
 
+
+def test_stable_viewport_reuses_display_grid_when_panning_one_trace():
+    p = profile(shape=(1200, 2600))
+    g = geometry(p)
+    y = g.y.edges(21, 1110)
+    first = render_frame(p, g, (g.x.edges(111, 2312), y), stable_bins=True)
+    shifted = render_frame(p, g, (g.x.edges(112, 2313), y), stable_bins=True)
+    assert first.reduced and shifted.reduced
+    common, i, j = np.intersect1d(first.trace_indices, shifted.trace_indices, return_indices=True)
+    assert common.size >= first.trace_indices.size - 1
+    step = first.rect[2] / first.trace_indices.size
+    assert step == shifted.rect[2] / shifted.trace_indices.size
+    np.testing.assert_array_equal(first.rect[0] + i * step, shifted.rect[0] + j * step)
+    np.testing.assert_array_equal(first.data[:, i], shifted.data[:, j])
+    assert first.data.shape[0] <= 1024 and first.data.shape[1] <= 2048
+
+    detail_x = g.x.edges(2500, 2600)
+    detail_y = g.y.edges(1182, 1200)
+    detail = render_frame(p, g, (detail_x, detail_y), stable_bins=True)
+    assert not detail.reduced
+    assert detail.trace_indices[-1] == 2599 and detail.sample_indices[-1] == 1199
+    np.testing.assert_array_equal(detail.data, p.amplitudes[np.ix_(detail.sample_indices, detail.trace_indices)])
+
+
+def test_stable_viewport_keeps_uniform_spacing_at_partial_edge_bins():
+    p = profile(shape=(33, 65))
+    g = geometry(p)
+    frame = render_frame(p, g, max_samples=20, max_traces=40, stable_bins=True)
+    assert frame.sample_indices[-1] == 32
+    assert frame.trace_indices[-1] == 64
+    assert frame.rect[2] / len(frame.trace_indices) == 2 * g.x.step
+    assert frame.rect[3] / len(frame.sample_indices) == 2 * g.y.step
+    np.testing.assert_array_equal(frame.data, p.amplitudes[np.ix_(frame.sample_indices, frame.trace_indices)])
+
 @pytest.mark.parametrize("mod,label,side",[
     ("Seismics","TWT (ms)",False),("Traditional","Depth (m)",False),
     ("ClearVu","Depth (m)",False),("SideVu","Slant range (m)",True)])
@@ -96,6 +130,17 @@ def test_pan_clamped():
     assert navigate(g,r,pan=(-100,-100))[1][0]==g.y.bounds[0]
     assert navigate(g,r,zoom=(1e8,1e8))[0][1]-navigate(g,r,zoom=(1e8,1e8))[0][0]==1
 
+def test_navigation_optional_margins_are_per_screen_axis():
+    g=geometry(profile())
+    x,y=navigate(g,g.bounds,zoom=(.5,.5),allow_margins=(True,False))
+    assert x[0]<g.x.bounds[0] and x[1]>g.x.bounds[1]
+    assert x[1]-x[0]==2*(g.x.bounds[1]-g.x.bounds[0])
+    assert y==g.y.bounds
+    x2,_=navigate(g,(x,y),pan=(100,0),allow_margins=(True,False))
+    assert x2[0]<=g.x.bounds[0] and x2[1]>=g.x.bounds[1]
+    x3,_=navigate(g,(x,y),zoom=(1e-9,1),allow_margins=(True,False))
+    assert x3[1]-x3[0]==16*(g.x.bounds[1]-g.x.bounds[0])
+
 @pytest.mark.parametrize("zoom",[(0,1),(-1,1),(np.nan,1)])
 def test_bad_navigation(zoom):
     g=geometry(profile())
@@ -146,3 +191,17 @@ def test_filtered_preview_cache_reuses_overlap(monkeypatch):
     result=sample_grid(p,g,rows,second,processing=changed,preview_cache=cache)
     assert evaluated[-1]==32
     np.testing.assert_array_equal(result,sample_grid(p,g,rows,second,processing=changed))
+
+
+def test_render_frame_cancels_between_filtered_trace_blocks():
+    from echodzpro.processing import Stack
+    from echodzpro.readers.io import Cancelled
+    p=profile(shape=(24,100)); g=geometry(p)
+    stack=Stack().add('Butterworth Band-pass',(100,1200,4))
+    calls=[]
+    def check():
+        calls.append(1)
+        if len(calls)>=4:raise Cancelled('cancel')
+    with pytest.raises(Cancelled):
+        render_frame(p,g,processing=stack,check=check)
+    assert len(calls)==4

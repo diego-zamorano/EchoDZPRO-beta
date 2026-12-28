@@ -40,6 +40,7 @@ def test_airborne_negative_instrument_picks(tmp_path, qtbot):
     tool.select(geometry.x.origin + geometry.x.step, -10.)
     tool.select(geometry.x.origin + 9 * geometry.x.step, -10.)
     assert tool.accept()
+    qtbot.waitUntil(lambda: not tool.busy)
     assert tool.pending is not None and tool.bands[0].isVisible()
     assert window.session.active.catalog is manual_catalog
     assert tool.accept()
@@ -87,6 +88,7 @@ def test_airborne_instrument_picking_and_relative_lock(tmp_path, qtbot):
     tool.select(g.x.origin, 5.)
     tool.select(g.x.origin + 2 * g.x.step, 5.)
     tool.accept()
+    qtbot.waitUntil(lambda: not tool.busy)
     assert tool.pending is not None and tool.bands[0].isVisible()
     w.actions['show_surface_relative'].trigger()
     assert w.plot.airborne_surface_active

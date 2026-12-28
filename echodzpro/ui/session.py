@@ -11,6 +11,17 @@ from echodzpro.domain import Modality, SourceIdentity
 from echodzpro.projects import Project
 from echodzpro.readers import preflight_many
 
+def recording_family(entry):
+    """Group RSD channels together; keep seismic and radar types separate."""
+    p = entry.profile
+    if p.modality in (Modality.TRADITIONAL, Modality.CLEARVU, Modality.SIDEVU):
+        return "RSD"
+    return str(p.modality)
+
+def modality_label(modality):
+    """Presentation name; keep the underlying modality and project keys stable."""
+    return 'Acoustic Seismics' if modality is Modality.SEISMICS else str(modality)
+
 @dataclass(frozen=True, slots=True)
 class ChannelInfo:
     source: SourceIdentity
@@ -33,7 +44,7 @@ class ChannelInfo:
 
 def channel_label(entry, info=None):
     p = entry.profile
-    parts = [str(p.modality), p.source.stream]
+    parts = [modality_label(p.modality), p.source.stream]
     if side_of(p) and (info is None or info.side is None): parts.append(side_of(p))
     if info is not None:
         if info.source != p.source:
@@ -119,7 +130,9 @@ class Session:
         if not candidates:
             raise ValueError("Unknown recording.")
         preferred=self._active_by_file.get(digest)
-        self.select(next((e.id for e in candidates if e.id==preferred), candidates[0].id))
+        order = {"Traditional": 0, "ClearVu": 1, "SideVu": 2}
+        first = min(candidates, key=lambda e: order.get(str(e.profile.modality), 3))
+        self.select(next((e.id for e in candidates if e.id==preferred), first.id))
 
     def remove_recordings(self, digests):
         digests=set(digests)
@@ -167,25 +180,38 @@ class Session:
     def label(self, entry):
         return channel_label(entry, self._metadata.get(entry.profile.source))
 
-    def compact_label(self, entry, *, within_recording=False):
+    def frequency_label(self,entry):
+        """Return only the documented channel frequency, never a sampling-rate guess."""
+        info=self._metadata.get(entry.profile.source)
+        if info is None:return ''
+        if info.frequency_khz is not None:return f'{info.frequency_khz:g} kHz'
+        if info.frequency_band_khz is not None:
+            a,b=info.frequency_band_khz
+            return f'{a:g}–{b:g} kHz'
+        return ''
+
+    def compact_label(self, entry, *, within_recording=False, include_frequency=True):
         """Readable selector label; disambiguate duplicate names without dropping IDs."""
         def base(e):
             p=e.profile
             info=self._metadata.get(p.source)
-            parts=[str(p.modality)]
+            parts=[modality_label(p.modality)]
             if p.modality is Modality.AIRBORNE:
                 parts.append(("ReflexW "+p.source.stream.split(":")[-1]) if p.source.stream.startswith("air:reflex:") else p.source.stream.split(":")[-1].upper())
             if side_of(p) and (info is None or info.side is None): parts.append(side_of(p))
             if info:
                 if info.side: parts.append(info.side)
-                if info.frequency_khz is not None: parts.append(f"{info.frequency_khz:g} kHz")
-                if info.frequency_band_khz is not None:
+                if include_frequency and info.frequency_khz is not None: parts.append(f"{info.frequency_khz:g} kHz")
+                if include_frequency and info.frequency_band_khz is not None:
                     a,b=info.frequency_band_khz
                     parts.append(f"{a:g}–{b:g} kHz")
             return " — ".join(parts)
         label=base(entry)
         candidates=tuple(e for e in self.entries if not within_recording or e.profile.source.sha256==entry.profile.source.sha256)
-        if sum(base(e)==label for e in candidates)>1:
+        matches=[e for e in candidates if base(e)==label]
+        if len(matches)>1 and not include_frequency:
+            label+=f" — Ch. {next(i for i,e in enumerate(matches,1) if e.id==entry.id)}"
+        elif len(matches)>1:
             label+=f" [{entry.profile.source.stream}]"
             if sum(base(e)==base(entry) and e.profile.source.stream==entry.profile.source.stream for e in candidates)>1:
                 label+=f" ({entry.path.name}; {entry.id})"
@@ -238,7 +264,7 @@ class Session:
         history = self.project.history()
         h = self.selected_horizon
         if action == "add":
-            result = history.apply("Add horizon", lambda c: c.add())
+            result = history.apply("Add horizon", lambda c: c.add(color=changes.get("color")))
             self.select_horizon(result.active_id)
         elif action == "delete":
             result = history.apply("Delete horizon", lambda c: c.delete(h.id))

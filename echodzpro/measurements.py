@@ -88,7 +88,8 @@ def _local(p,j,source_crs=None):
             from .rsd_crs import validate_rsd_crs
             from pyproj import CRS
             crs=CRS.from_user_input(validate_rsd_crs(c.crs or source_crs))
-            az,_,dist=crs.get_geod().inv(np.full(valid.sum(),x[j]),np.full(valid.sum(),y[j]),x[valid],y[valid])
+            from .distances import geodesic_inverse
+            az,_,dist=geodesic_inverse(crs.get_geod(),np.full(valid.sum(),x[j]),np.full(valid.sum(),y[j]),x[valid],y[valid])
             xx=np.full(len(x),np.nan); yy=xx.copy()
             xx[valid]=dist*np.sin(np.deg2rad(az)); yy[valid]=dist*np.cos(np.deg2rad(az))
             label=f"Local geodesic coordinates on {crs.to_string()} ellipsoid"

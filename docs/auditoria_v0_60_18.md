@@ -1,0 +1,9 @@
+# v0.60.18 — Cobertura parcial de imágenes en 3D
+
+El visor admite imágenes RGB o RGBA GeoTIFF locales y mosaicos Esri con cobertura parcial. Las caras del terreno o del plano de mapa sin cobertura fiable se muestran en gris neutro; el resto conserva la textura. Si ninguna cara puede texturizarse, se informa el problema y se mantiene la vista anterior. El aviso de la escena y los metadatos de exportación identifican las caras neutras y la fuente de imagen. Los huecos del DEM siguen sin crear geometría.
+
+Para cada triángulo se revisan los vértices, puntos medios y centro reproyectados y una caja de píxeles ampliada, comprobando máscaras NoData y transparencia en su interior. Es una comprobación conservadora: puede dejar zonas válidas en gris. Con transformaciones de CRS no lineales es una aproximación visual y no una certificación exacta de la máscara ni una ortofoto a resolución original. La imagen no define alturas, batimetría ni datum. El procesamiento tiene límites de memoria y cancelación cooperativa; la lectura del raster y cada suma acumulada no se interrumpen a mitad de operación.
+
+El visor permanece experimental y no se declara finalizada su validación científica.
+
+Validación: 219 pruebas 3D aprobadas, incluidas máscaras y transparencias interiores, cobertura parcial local y Esri simulada, DEM con huecos, exportación y lectura de procedencia, VTK y consulta Esri real autorizada con RSD. Regresión 2D seleccionada: 96 aprobadas y una omitida por ausencia del ZIP histórico. El ejecutable empaquetado pasó Verify_Windows y abrió/cerró una escena 3D sintética en este equipo. La primera apertura automática agotó su espera mientras se ejecutaba la batería gráfica; la repetición sin pruebas simultáneas pasó. No se ha verificado manualmente una imagen parcial en el ejecutable ni en otro equipo. Pyqtgraph emitió una advertencia de desconexión de señal al finalizar la batería.

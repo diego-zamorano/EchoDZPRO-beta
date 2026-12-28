@@ -1,5 +1,9 @@
 # Extensión aprobada de la hoja de ruta 2D
 
+Para los siguientes hitos 3D, conservar también las referencias de interacción
+inspirada en OpendTect y mapa base documentadas en
+[`referencias_interaccion_y_mapa_3d.md`](referencias_interaccion_y_mapa_3d.md).
+
 El 13 de diciembre de 2026 el usuario confirmó incorporar GPR y radar aéreo antes del visor 3D y preservar la candidata v0.49 RC1. Esta decisión sustituye la exclusión de radar 2D del requisito X01 en el desarrollo posterior. Los ZIP de RC1 conservan el inventario y alcance históricos. No se autoriza por extensión Glacier Model ni una interpretación automática de datum o espesor.
 
 Se conservan los identificadores de requisitos del manual. La numeración de versiones que sigue organiza las entregas posteriores y no renumera los hitos históricos del inventario.

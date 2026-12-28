@@ -39,6 +39,46 @@ def test_evicted_state_not_wrong_undo():
     with pytest.raises(RuntimeError):j.undo()
     assert j.cursor==1
 
+def test_project_pool_bounds_multiple_profiles_and_rejects_stale_undo():
+    from echodzpro.projects.history import HistoryPool,History
+    project,_=demo_project()
+    pool=HistoryPool(100000)
+    a=History(project.history('0').current,pool=pool)
+    b=History(project.history('1').current,pool=pool)
+    j=SessionHistory()
+    before=a.current;after=a.apply('Add',lambda c:c.add())
+    record_change(j,'Add',a,before,after,picking=True)
+    cost=a.retained_bytes
+    pool.limit=cost+200
+    before_b=b.current;after_b=b.apply('Add',lambda c:c.add())
+    record_change(j,'Add B',b,before_b,after_b,picking=True)
+    assert sum(h.retained_bytes for h in pool.histories)<=pool.limit
+    assert not a.can_undo and b.can_undo
+    assert j.undo() and b.current is before_b
+    with pytest.raises(RuntimeError):j.undo()
+    assert a.current is after
+
+def test_project_pool_rejects_oversized_transaction_atomically():
+    from echodzpro.projects.history import HistoryPool,History
+    project,_=demo_project()
+    h=History(project.history('0').current,pool=HistoryPool(1))
+    before=h.current
+    with pytest.raises(ValueError,match='budget'):
+        h.apply('Add',lambda c:c.add())
+    assert h.current is before and not h.can_undo
+
+def test_project_pool_does_not_retain_discarded_histories():
+    import gc,weakref
+    from echodzpro.projects.history import HistoryPool,History
+    project,_=demo_project()
+    pool=HistoryPool()
+    history=History(project.history('0').current,pool=pool)
+    history.apply('Add',lambda c:c.add())
+    ref=weakref.ref(history)
+    assert len(pool.histories)==1
+    del history;gc.collect()
+    assert ref() is None and len(pool.histories)==0
+
 def test_datum_provenance(tmp_path):
     from test_rsd_project import files
     from echodzpro.readers.rsd_project import import_many

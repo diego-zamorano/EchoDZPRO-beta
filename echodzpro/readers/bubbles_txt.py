@@ -33,16 +33,17 @@ class BubblesTXT:
     headers:tuple
     rejected_record_ids:tuple
     has_24bit:bool
+    invalid_utc_record_ids:tuple=()
     def summary(self):
         p=self.profile
         return {"format":"Bubbles TXT","sha256":p.source.sha256,"sample_rate_hz":self.sample_rate_hz,
                 "traces":p.shape[1],"samples_per_trace":p.shape[0],"dt_ms":1000/self.sample_rate_hz,
                 "twt_last_ms":float(p.sample_axes[0].values[-1]),"source_records":len(self.headers),
-                "rejected_records":list(self.rejected_record_ids),"has_24bit":self.has_24bit,
+                "rejected_records":list(self.rejected_record_ids),"invalid_utc_records":list(self.invalid_utc_record_ids),"has_24bit":self.has_24bit,
                 "amplitude_unit":p.amplitude_unit,"crs":p.coordinates.crs,"vertical_reference":p.coordinates.vertical_reference,
                 "utc_first_seconds_of_day":next(h.utc_seconds for h in self.headers if h.record_id==p.record_ids[0]),
                 "utc_last_seconds_of_day":next(h.utc_seconds for h in reversed(self.headers) if h.record_id==p.record_ids[-1]),
-                "elapsed_seconds":float(p.trace_axes[0].values[-1]),
+                "elapsed_seconds":float(p.trace_axes[0].values[-1]) if np.isfinite(p.trace_axes[0].values[-1]) else None,
                 "latitude_bounds":[float(np.min(p.coordinates.y)),float(np.max(p.coordinates.y))],
                 "longitude_bounds":[float(np.min(p.coordinates.x)),float(np.max(p.coordinates.x))],
                 "z_present":p.coordinates.z is not None}
@@ -132,8 +133,12 @@ def read_bubbles_txt(path,*,token=None,progress=None,max_profile_bytes=1024**3,c
     utc=np.array([h.utc_seconds for h in retained],dtype=np.float64)
     offsets=np.r_[0,np.cumsum(np.diff(utc)<-43200)]*86400
     utc+=offsets
-    if np.any(np.diff(utc)<0):raise InvalidRecording("Non-monotonic UTC timestamps.")
     time=utc-utc[0]
+    # Preserve source identity and amplitudes. A trace with an out-of-order
+    # clock remains in position but is explicitly masked as NoData.
+    bad_utc=utc < np.maximum.accumulate(utc)
+    invalid_utc=tuple(h.record_id for h,bad in zip(retained,bad_utc) if bad)
+    time[bad_utc]=np.nan
     samples=decode_grid((ns,nt),np.float32,cache_directory)
     sha=digest.hexdigest(); second=hashlib.sha256(); j=0; i=0; has24=False
     stage("Decoding Bubbles TXT",0,source.size)
@@ -165,14 +170,19 @@ def read_bubbles_txt(path,*,token=None,progress=None,max_profile_bytes=1024**3,c
     coords=NativeCoordinates([h.longitude for h in retained],[h.latitude for h in retained],
         x_unit="deg",y_unit="deg",z=z if np.isfinite(z).any() else None,
         z_unit="m" if np.isfinite(z).any() else None)
-    samples,valid=grid_snapshots(samples,None,cache_directory,max_profile_bytes,token.check)
+    valid=None
+    if invalid_utc:
+        valid=decode_grid(samples.shape,np.bool_,cache_directory)
+        valid[:]=True
+        valid[:,bad_utc]=False
+    samples,valid=grid_snapshots(samples,valid,cache_directory,max_profile_bytes,token.check)
     profile=Profile(source=SourceIdentity(sha,"bubbles:txt"),modality="Seismics",amplitudes=samples,
         record_ids=[h.record_id for h in retained],amplitude_unit="16-bit-equivalent counts",
         sample_axes=[Axis("two_way_time",twt,"ms","record start")],
-        trace_axes=[Axis("acquisition_time",time,"s","first retained UTC fix; repeats preserved")],
+        trace_axes=[Axis("acquisition_time",time,"s","first retained UTC fix; repeats preserved"+("; out-of-order UTC marked unknown" if invalid_utc else ""))],
         coordinates=coords,valid_mask=valid)
     token.check()
-    return BubblesTXT(profile,rate,tuple(rows),rejected,has24)
+    return BubblesTXT(profile,rate,tuple(rows),rejected,has24,invalid_utc)
 
 def import_bubbles_txt(path,**kwargs):
     result=read_bubbles_txt(path,**kwargs)
@@ -185,6 +195,10 @@ def import_bubbles_txt(path,**kwargs):
     if archive is not None:
         if fingerprint(p)!=archive["fingerprint"]:raise InvalidRecording("Merge archive geometry differs from recording.")
         entry=replace(entry,catalog=load_catalog(p,archive["catalog"]))
-    unavailable=() if not result.rejected_record_ids else (f"{len(result.rejected_record_ids)} irregular traces excluded; original IDs retained: "+", ".join(map(str,result.rejected_record_ids[:40]))+(" ..." if len(result.rejected_record_ids)>40 else ""),)
+    unavailable=[]
+    if result.rejected_record_ids:
+        unavailable.append(f"{len(result.rejected_record_ids)} irregular traces excluded; original IDs retained: "+", ".join(map(str,result.rejected_record_ids[:40]))+(" ..." if len(result.rejected_record_ids)>40 else ""))
+    if result.invalid_utc_record_ids:
+        unavailable.append(f"{len(result.invalid_utc_record_ids)} trace(s) masked as NoData due to out-of-order UTC timestamp(s). Source trace IDs: "+", ".join(map(str,result.invalid_utc_record_ids[:40]))+(" ..." if len(result.invalid_utc_record_ids)>40 else ""))
     from echodzpro.projects.merge import restore_annotations
-    return TraditionalImport(restore_annotations(Project([entry]),entry,archive),(),unavailable)
+    return TraditionalImport(restore_annotations(Project([entry]),entry,archive),(),tuple(unavailable))

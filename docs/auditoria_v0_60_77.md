@@ -1,0 +1,7 @@
+# v0.60.77 — recorte 3D por picking experimental
+
+El menú contextual de cortinas y categorías admite `Hide above by picking…` cuando hay pickings compatibles en la escena. La selección identifica el horizonte por archivo; los archivos sin picking se mantienen sin cambios. El recorte genera una capa 3D derivada y conserva las trazas sin picking completo; no cambia las amplitudes originales. Los resultados son snapshots, se invalidan ante cambios detectados en el proyecto y se conservan solo durante la sesión.
+
+Se han ensayado conversión de modalidades, subdivisión y atributos con datos sintéticos; una prueba VTK usó el perfil sísmico Dickson completo y un picking manual coincidente. Las pruebas de worker incluyeron rollback, cancelación, textura y transformación con datos sintéticos. Las pruebas omitidas y el alcance específico de cada ejecución no constituyen validación de todos los formatos ni de todos los casos de exportación o concurrencia.
+
+El radar aéreo requiere un marco temporal explícito y coherente; no se infiere que su delay sea corrección topográfica. SideVu es una vista en planta sin horizonte vertical validado y no admite esta operación. Se rechazan entradas incompatibles o que excedan los presupuestos, con aviso. Las geometrías 3D reducidas aproximan la navegación y el fallo intermitente WGL en escenarios complejos sigue abierto. La función y el visor son experimentales.

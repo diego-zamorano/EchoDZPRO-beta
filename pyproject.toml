@@ -1,8 +1,11 @@
 [project]
 name = "echodzpro"
-version = "0.59.1"
+version = "0.66"
 requires-python = "==3.13.5"
 dependencies = ["PySide6==6.8.3", "pyqtgraph==0.13.7", "numpy==2.3.5", "scipy==1.17.0", "pyproj==3.7.2", "rasterio==1.5.0", "Pillow==12.3.0", "pyshp==2.3.1"]
+
+[project.optional-dependencies]
+viewer3d = ["vtk==9.5.2", "matplotlib==3.10.7", "contourpy==1.3.3", "cycler==0.12.1", "fonttools==4.60.1", "kiwisolver==1.4.9", "python-dateutil==2.9.0.post0", "six==1.17.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

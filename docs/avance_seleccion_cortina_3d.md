@@ -1,0 +1,9 @@
+# Selección desde cortinas 3D: trabajo en curso
+
+En el código de desarrollo, la herramienta `Select profile` puede enviar al visor 2D la posición elegida sobre un triángulo de cortina cuando sus extremos XY se pueden asociar sin ambigüedad a una sola sección continua de la navegación capturada. La selección respeta la confirmación existente para cambiar de perfil. Si no se puede identificar con seguridad la traza, se selecciona el perfil sin recentrarlo; no se cruza un hueco de GPS ni se resuelve una posición repetida por aproximación.
+
+Las cortinas de sísmica, sonar, GPR y radar aéreo transportan el índice original de cada vértice. El visor 2D comprueba esos índices y sus posiciones contra la instantánea capturada antes de buscar una traza. Un tramo con coordenadas repetidas puede resolverse si sus índices y la posición permiten una única coincidencia; los empates dentro del propio tramo siguen sin adivinarse. Cortinas antiguas o reconstruidas sin índices usan solo la comprobación conservadora de XY. La alineación de radar sobre DEM puede generar vértices interpolados sin identidad de traza y conserva ese comportamiento conservador.
+
+La prueba inicial de VTK seleccionó una cortina sintética y centró la traza correspondiente. Una cortina generada de un RSD real permitió resolver una traza mediante sus índices; se verificó el hash original. También se probaron la carga de sísmica, GPR y radar aéreo reales y escenarios sintéticos de coordenadas repetidas y huecos. La batería completa 3D aprobó 260 pruebas y el portable superó las comprobaciones automatizadas básicas en este equipo.
+
+Validación posterior: se programaron clics VTK en cortinas reales de sísmica, Traditional, ClearVu, GPR y radar aéreo, y se comprobó además el enlace con una sesión 2D sísmica real. Ver `validacion_seleccion_cortinas_06025.md` para el alcance y las limitaciones.

@@ -1,5 +1,6 @@
 """Modal import transaction: worker never touches Qt widgets or session."""
 import os
+import tempfile
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal, Qt
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QProgressBar,QPushButton
@@ -23,6 +24,11 @@ class ImportWorker(QThread):
                 directory = os.environ.get("ECHODZPRO_CACHE_DIRECTORY")
                 if directory:
                     storage["cache_directory"] = Path(directory)
+                elif self.operation in ("import", "many", "append", "reopen"):
+                    # A single merged recording can be larger than the heap
+                    # budget, too. Maps preserve the native resolution.
+                    storage["cache_directory"] = Path(tempfile.gettempdir())
+                    self.progress.emit("Using temporary disk storage for recordings...", 0)
                 budget = os.environ.get("ECHODZPRO_MEMORY_MIB")
                 if budget is not None:
                     storage["max_profile_bytes"] = int(budget) * 1024**2
@@ -31,10 +37,10 @@ class ImportWorker(QThread):
                     progress=lambda s,d,t:self.progress.emit(s,int(100*d/max(1,t))))
                 self.progress.emit("Project saved",100)
             elif self.operation=="append":
-                self.result=import_many(self.path,existing=self.project,mixed=True,token=self.token,dat_options=self.dat_options,**storage,
+                self.result=import_many(self.path,existing=self.project,mixed=True,token=self.token,dat_options=self.dat_options,allow_partial=True,**storage,
                     progress=lambda s,d,t:self.progress.emit(s,int(100*d/max(1,t))))
             else:
-                fn={"import":import_recording,"many":lambda p,**kw:import_many(p,mixed=True,**kw),"reopen":lambda p,**kw:reopen_rsd(p,mixed=True,**kw)}[self.operation]
+                fn={"import":import_recording,"many":lambda p,**kw:import_many(p,mixed=True,allow_partial=True,**kw),"reopen":lambda p,**kw:reopen_rsd(p,mixed=True,**kw)}[self.operation]
                 options=({"dat_options":self.dat_options.get(str(Path(self.path).resolve()))} if self.operation=="import" else {"dat_options":self.dat_options} if self.operation=="many" else {})
                 self.result=fn(self.path,token=self.token,**options,**storage,
                     progress=lambda s,d,t:self.progress.emit(s,int(100*d/max(1,t))))

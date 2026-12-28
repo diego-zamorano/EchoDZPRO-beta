@@ -175,6 +175,13 @@ def test_budget_reject(session):
         h.apply("Add",lambda c:c.add())
     assert h.current is before and h.retained_bytes==0
 
+def test_project_explicit_history_limit_is_preserved(session):
+    project=Project(session.entries,max_bytes=1)
+    history=project.history('a')
+    with pytest.raises(ValueError,match='budget'):
+        history.apply('Add',lambda c:c.add())
+    assert not history.can_undo
+
 
 def test_budget_evict(session):
     h=History(session.history().current,max_bytes=10000)

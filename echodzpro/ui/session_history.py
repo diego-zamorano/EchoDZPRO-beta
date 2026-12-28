@@ -49,6 +49,24 @@ def record_change(journal,label,history,before,after,*,picking):
     """Delegate to original bounded histories; never undo a different command
     if its snapshot was evicted. References are not copies of amplitudes."""
     if before is after: return
+    if picking:
+        # Keep only tiny identity tokens in the journal. History owns the
+        # snapshots; otherwise evicted large pickings stay alive via closures.
+        before_token=before._snapshot_identity;after_token=after._snapshot_identity
+        source=before.profile.source
+        def transition_picking(reverse):
+            old,new=(after_token,before_token) if reverse else (before_token,after_token)
+            entries=history._undo if reverse else history._redo
+            current=history.current
+            if current._snapshot_identity is not old or current.profile.source != source or not entries:
+                raise RuntimeError('This history state is no longer available.')
+            expected=entries[-1].before if reverse else entries[-1].after
+            if expected._snapshot_identity is not new or expected.profile.source != source:
+                raise RuntimeError('This history state was evicted or changed.')
+            result=history.undo() if reverse else history.redo()
+            if result._snapshot_identity is not new:raise RuntimeError('Unexpected history state.')
+        journal.record(label,lambda:transition_picking(True),lambda:transition_picking(False),picking=True)
+        return
     def same_state(actual, saved):
         return actual is saved or (picking and actual._snapshot_identity is saved._snapshot_identity
                                     and actual.profile.source == saved.profile.source)
@@ -64,3 +82,20 @@ def record_change(journal,label,history,before,after,*,picking):
         result=history.undo() if reverse else history.redo()
         if not same_state(result, new): raise RuntimeError("Unexpected history state.")
     journal.record(label,lambda:transition(True),lambda:transition(False),picking=picking)
+
+
+def record_processing_group(journal, label, changes):
+    """Undo or redo all members only when every recipe snapshot is available."""
+    if not changes:
+        return
+
+    def transition(reverse):
+        for history, before, after in changes:
+            old, new = (after, before) if reverse else (before, after)
+            entries = history._undo if reverse else history._redo
+            if history._busy or history.current is not old or not entries or entries[-1] is not new:
+                raise RuntimeError("A group processing history state was changed or evicted.")
+        for history, _, _ in changes:
+            (history.undo if reverse else history.redo)()
+
+    journal.record(label, lambda: transition(True), lambda: transition(False))

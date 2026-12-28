@@ -20,7 +20,7 @@ def test_depth_independent_geometry():
         RadarDisplay().depth(10)
 
 
-@pytest.mark.parametrize("values",[(None,.168,0),(0,-1,0),(0,.31,0),(0,.1,-1),
+@pytest.mark.parametrize("values",[(None,.168,1),(0,-1,0),(0,.31,0),(0,.1,-1),
                                    (np.nan,.1,0),(0,None,10),(0,np.inf,0)])
 def test_invalid_settings(values):
     with pytest.raises(ValueError):
@@ -47,8 +47,12 @@ def test_gpr_axes_and_map(qtbot,monkeypatch):
     src = plot.profile
     initial = fingerprint(src)
     left,right,bottom = (plot.getAxis(axis) for axis in ("left","right","bottom"))
-    assert not right.isVisible() and "Instrument" in left.labelText
-    assert "692.66" in bottom.labelText
+    assert right.isVisible() and "Instrument" in left.labelText
+    assert "Ice equivalent" in right.labelText and "0.168 m/ns" in right.labelText
+    assert right.tickStrings([100],1,1)==["8.4"]
+    assert "Trace position" in bottom.labelText
+    w.actions["distance_axis"].trigger()
+    assert plot.distance_axis and bottom.labelText == "Distance (m)"
     assert w.track_plot.projected and len(w.track_plot.active_track.x)==1002
     assert w.actions["gpr_display"].isEnabled() and not w.actions["seismic_display"].isEnabled()
     before = plot.getViewBox().viewRange()
@@ -76,7 +80,8 @@ def test_gpr_axes_and_map(qtbot,monkeypatch):
     moved = np.array(plot.getViewBox().viewRange())
     np.testing.assert_allclose(moved[1],old[1])
     np.testing.assert_allclose(np.diff(moved[0]),np.diff(old[0]))
-    assert abs(np.mean(moved[0])-plot.display_geometry.x.origin-750*plot.display_geometry.x.step) <= plot.display_geometry.x.step
+    assert np.mean(moved[0]) == pytest.approx(float(plot.display_geometry.x.coordinate(750)),abs=1.)
+    w.actions["trace_axis"].trigger()
     plot.set_profile(None)
     assert left.mapper is None and not right.isVisible()
     plot.set_profile(src)
@@ -86,7 +91,7 @@ def test_gpr_axes_and_map(qtbot,monkeypatch):
     plot._cursor(point)
     assert "TWT 95 ns" in plot.value_notice.text()
     assert "Trace 21" in plot.value_notice.text()
-    plot.set_radar_display(RadarDisplay(distance=False))
+    plot.set_radar_display(RadarDisplay(velocity=None, distance=False))
     assert not right.isVisible() and "Trace position" in bottom.labelText
     assert fingerprint(src)==initial
     csv = np.loadtxt(path.with_suffix(".csv"),delimiter=",")

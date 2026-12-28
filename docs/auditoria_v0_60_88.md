@@ -1,0 +1,11 @@
+# Auditoría v0.60.88
+
+- Se comprobó en Windows el TXT real de Todos los Santos `bp_trz_2024-01-19_10-37-00.txt`: 331 trazas conservadas y traza original 240 enmascarada como NoData porque su UTC retrocede un segundo. Los datos y el SHA-256 original permanecen intactos. Se presenta un aviso con el ID afectado; no se corrigen ni inventan tiempos.
+- Una prueba Qt real importó simultáneamente el TXT anterior, otro TXT válido y el archivo `bp_trz_2024-01-19_12-36-09.txt`, que tiene longitudes mezcladas: los dos válidos cargaron y se informó el archivo fallido. No se ha implementado la lectura de las longitudes mezcladas, ni de todos los TXT de la colección.
+- Se ejercitó la importación múltiple parcial de TXT, RSD y un PAR sin pareja, incluido agregar a un proyecto; la cancelación conserva su semántica transaccional. Los fallos se comunican por archivo.
+- Inferno es predeterminada para RSD Traditional, ClearVu y SideVu, con Thermal aún disponible. No cambia las selecciones de paleta guardadas por el usuario.
+- Los datos reales y pruebas se ejecutaron en este equipo Windows; no se certifica equipo limpio ni interoperabilidad externa. La lectura con reloj anómalo conserva las trazas anteriores al máximo UTC anterior como NoData y su hora como desconocida; el valor original está en el archivo de origen.
+- Se compararon de manera independiente las muestras de las 331 trazas del TXT real frente a las amplitudes retenidas. La captura Qt verificó que la traza 240 se ve negra incluso con fondo claro; el archivo de las 13:31:09 conserva 656 trazas y enmascara la número 321.
+- Processing > Trace QC > Exclude record permite enmascarar trazas individualmente; la eliminación física y cierre del hueco no está implementada. NoData no significa eliminar o interpolar amplitudes. Una vista reducida podría no muestrear una traza individual hasta ampliar.
+- Regresiones: 68 aprobadas y cinco omitidas en lector, importación, paletas, 3D y viewport; 179 aprobadas y una omitida en GUI, proyectos, SEG-Y y merge (antes del ajuste final de visualización). La prueba real Qt posterior pasó por separado.
+- Tras el ajuste de la visualización se ejecutaron 23 pruebas de importación y viewport, todas aprobadas, incluida la comprobación visual real de la línea negra.

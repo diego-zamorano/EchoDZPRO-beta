@@ -1,0 +1,5 @@
+# v0.60.28 — Exportación de imagen del visor 3D
+
+El menú Export del visor ofrece Scene archive e Image PNG. La imagen contiene el área completa del render VTK a escala 2× cuando el presupuesto lo permite; si es demasiado grande se reduce a 1× o se rechaza. Una leyenda visible y el texto de la imagen indican las referencias disponibles y la atribución Esri cuando corresponde. El PNG es una representación visual sin georreferenciación; el archivo de escena mantiene las referencias de los datos. La escritura se realiza de forma transaccional y no modifica la escena ni las adquisiciones.
+
+Las pruebas verificaron dimensiones, leyenda, conservación de la cámara, presupuesto, menú, nombre propuesto y preservación de un destino anterior ante rechazo. La captura con ambos canales SideVu de un RSD real fue verificada con lectura PNG y hash de origen; se inspeccionó el resultado producido por VTK. El visor continúa siendo experimental y esta imagen no valida una interpretación geológica ni el compositor de escritorio.

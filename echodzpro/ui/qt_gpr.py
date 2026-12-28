@@ -1,15 +1,20 @@
 """Confirm radar acquisition geometry in one dialog."""
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout,
                                 QLabel, QLineEdit, QPushButton)
+from PySide6.QtCore import QSignalBlocker
+import math
 
 
-def acquisition_settings(parent,path):
+def acquisition_settings(parent,path, *, known=None):
     dialog = QDialog(parent)
     dialog.setWindowTitle("Ground radar acquisition")
     form = QFormLayout(dialog)
     form.addRow(QLabel(path.name))
     samples = QLineEdit()
     interval = QLineEdit()
+    frequency = QLineEdit()
+    if known is not None:
+        form.addRow(QLabel("Verified recording • initial values from the Cipreses 2024 report"))
     from collections import Counter
     from echodzpro.readers.gpr_txt import _HEADER, _HEX
     with path.open("rb") as f:
@@ -21,16 +26,27 @@ def acquisition_settings(parent,path):
             lengths[len(payload[0])//8] += 1
     if lengths:
         samples.setText(str(lengths.most_common(1)[0][0]))
-    if samples.text()=="1024":
-        interval.setText("12.5")
     preset = QPushButton("Use Cipreses 2024 settings")
     def apply_preset():
         samples.setText("1024")
         interval.setText("12.5")
+    def synchronize(source, target):
+        try:
+            value = float(source.text().replace(",", "."))
+            inverse = 1000. / value if math.isfinite(value) and value > 0 else 0.
+            text = f"{inverse:.12g}" if math.isfinite(inverse) and inverse > 0 else ""
+        except (ValueError, OverflowError):
+            text = ""
+        with QSignalBlocker(target):
+            target.setText(text)
+        validate()
+    interval.textChanged.connect(lambda: synchronize(interval, frequency))
+    frequency.textChanged.connect(lambda: synchronize(frequency, interval))
     preset.clicked.connect(apply_preset)
     form.addRow(preset)
     form.addRow("Samples per trace",samples)
     form.addRow("Sample interval (ns)",interval)
+    form.addRow("Sampling frequency (MHz)",frequency)
     form.addRow(QLabel("GPS defaults to WGS 84. Change it in Settings."))
     form.addRow(QLabel("Embedded GPS only. Missing samples remain NoData."))
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -40,7 +56,8 @@ def acquisition_settings(parent,path):
         try:
             n = int(samples.text())
             dt = float(interval.text().replace(",","."))
-            if 2 <= n <= 1000000 and 0 < dt <= 1e9:
+            mhz = float(frequency.text().replace(",","."))
+            if 2 <= n <= 1000000 and math.isfinite(dt) and math.isfinite(mhz) and 0 < dt <= 1e9 and mhz > 0:
                 values.update(samples=n,dt_ns=dt)
         except ValueError:
             pass
@@ -51,24 +68,26 @@ def acquisition_settings(parent,path):
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
+    if known is not None:
+        samples.setText(str(known["samples"]))
+        interval.setText(f'{known["dt_ns"]:g}')
     if dialog.exec() == QDialog.DialogCode.Accepted and values:
-        return dict(values,gps_crs=None)
+        return dict(values, gps_crs=None,
+                    **({"expected_sha256": known["expected_sha256"]} if known is not None else {}))
 
 
 def display_settings(parent,current):
-    from .radar_display import RadarDisplay
+    from .radar_display import RadarDisplay, ICE_VELOCITY_M_NS
+    airborne = str(parent.plot.profile.modality) == "Airborne radar"
     dialog = QDialog(parent)
-    dialog.setWindowTitle("GPR display settings")
+    dialog.setWindowTitle("Radar display settings")
     form = QFormLayout(dialog)
     form.addRow(QLabel("Display only • current profile • current session"))
     length = parent.plot._distance
     if length is not None:
-        form.addRow(QLabel(f"Embedded GPS • horizontal path {length[-1]:.2f} m • external CSV not used"))
+        form.addRow(QLabel(f"Horizontal path {length[-1]:.2f} m"))
     else:
         form.addRow(QLabel("Distance unavailable. Check the embedded GPS and its reference."))
-    distance = QCheckBox("Show cumulative distance when available")
-    distance.setChecked(current.distance)
-    form.addRow(distance)
     edits = []
     for title,value in (("Time zero (ns)",current.zero_ns),
                         ("Velocity (m/ns)",current.velocity),
@@ -77,9 +96,17 @@ def display_settings(parent,current):
         edits.append(entry)
         form.addRow(title,entry)
     edits[0].setPlaceholderText("Blank = instrument time")
-    edits[1].setPlaceholderText("Blank = hide depth")
-    form.addRow(QLabel("Depth assumes a flat reflector in one medium.\n"
-                       "Use the system delay as time zero. Zero separation assumes coincident antennas."))
+    edits[1].setPlaceholderText("Blank = hide equivalent distance")
+    form.labelForField(edits[1]).setText("Wave velocity (m/ns)")
+    if airborne:
+        for edit in (edits[0], edits[2]):
+            form.setRowVisible(edit, False)
+        form.addRow(QLabel("Equivalent distance uses the displayed time origin.\n"
+                           "For ice depth, first use a measured surface reference."))
+    else:
+        form.addRow(QLabel("Equivalent distance starts at instrument time zero.\n"
+                           "Enter the system delay and antenna separation for a modeled depth."))
+    form.addRow(QLabel(f"Typical cold ice velocity: {ICE_VELOCITY_M_NS:g} m/ns."))
     error = QLabel()
     error.setStyleSheet("color: #b33426")
     form.addRow(error)
@@ -89,16 +116,15 @@ def display_settings(parent,current):
     def accept():
         try:
             values = [float(e.text().strip().replace(",",".")) if e.text().strip() else None for e in edits]
-            selected.append(RadarDisplay(*values,distance=distance.isChecked()))
+            selected.append(RadarDisplay(*values))
         except ValueError as exc:
             error.setText(str(exc))
             return
         dialog.accept()
     def reset():
         edits[0].clear()
-        edits[1].clear()
+        edits[1].setText(f"{ICE_VELOCITY_M_NS:g}")
         edits[2].setText("0")
-        distance.setChecked(True)
         error.clear()
     buttons.button(QDialogButtonBox.StandardButton.Reset).clicked.connect(reset)
     buttons.accepted.connect(accept)
@@ -117,15 +143,21 @@ def compute_radar(window,profile,recipe):
 
     def job(token,progress):
         return recipe.evaluate(profile.amplitudes,profile.valid_mask,fs=sample_rate(profile),
-                               records=profile.record_ids,check=token.check,progress=progress)
+                               records=profile.record_ids,check=token.check,progress=progress,profile=profile)
 
-    dialog = QProgressDialog("Processing ground radar...", "Cancel", 0, 100, window)
-    dialog.setWindowTitle("GPR processing")
+    class RadarProgressDialog(QProgressDialog):
+        def reject(self):
+            self.worker.token.cancel()
+            self.cancel()
+
+    dialog = RadarProgressDialog("Processing radar...", "Cancel", 0, 100, window)
+    dialog.setWindowTitle("Radar processing")
     dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
     dialog.setAutoClose(False)
     dialog.setAutoReset(False)
     dialog.setMinimumDuration(250)
     worker = ExportWorker(job,dialog)
+    dialog.worker = worker
     loop = QEventLoop()
     worker.progress.connect(dialog.setValue)
     dialog.canceled.connect(worker.token.cancel)

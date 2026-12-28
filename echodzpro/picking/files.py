@@ -3,6 +3,10 @@ import json,os,tempfile
 from pathlib import Path
 from echodzpro.projects.storage import dump_catalog,load_catalog,fingerprint,encode,unique,MAX_MANIFEST_BYTES
 
+
+class PickingSourceMismatch(ValueError):
+    """Picking identity differs from the selected profile."""
+
 def save_picking(catalog,path,*,horizon_id=None):
     path=Path(path)
     if path.suffix.lower()!=".epick":raise ValueError("Use .epick extension.")
@@ -36,7 +40,7 @@ def load_picking(profile,path,*,current=None):
     if obj["fingerprint"] != fingerprint(profile, include_attached_navigation=False):
         # Older files may include the exact navigation from the saving profile.
         if profile.navigation_sha256 is None or obj["fingerprint"] != fingerprint(profile):
-            raise ValueError("Picking belongs to another source or geometry.")
+            raise PickingSourceMismatch("Picking belongs to another source or geometry.")
     if obj["format"] == "EchoDZPRO picking":
         return load_catalog(profile,obj["catalog"])
     from .catalog import PickingCatalog

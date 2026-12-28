@@ -2,6 +2,32 @@
 import numpy as np
 from echodzpro.georeference import native_track
 
+TRACK_TYPES = {
+    "RSD": "#00bde3",
+    "Seismics": "#ffba08",
+    "GPR": "#ed53b1",
+    "Airborne radar": "#51d17a",
+    "Other": "#9299a4",
+}
+
+# Lighter variants keep acquisition types recognizable while the active track
+# retains the stronger color shown in the legend.
+TRACK_SECONDARY = {
+    "RSD": "#a0e9f6",
+    "Seismics": "#ffe09a",
+    "GPR": "#f6b7de",
+    "Airborne radar": "#b4eac5",
+    "Other": "#d0d4da",
+}
+
+def track_type(profile):
+    stream=profile.source.stream
+    if stream.startswith("rsd:"):return "RSD"
+    if stream.startswith("air:"):return "Airborne radar"
+    if stream.startswith("gpr:") or str(profile.modality)=="GPR":return "GPR"
+    if str(profile.modality)=="Seismics":return "Seismics"
+    return "Other"
+
 def native_txt(profile):
     c = profile.coordinates
     return (profile.source.stream == "bubbles:txt" and c is not None
@@ -56,7 +82,7 @@ def center_range(g,ranges,position):
     if not 0<=position<axis.count: raise ValueError("Invalid trace position.")
     i=int(g.side);lo,hi=axis.bounds
     width=min(hi-lo,ranges[i][1]-ranges[i][0])
-    start=max(lo,min(hi-width,axis.origin+position*axis.step-width/2))
+    start=max(lo,min(hi-width,float(axis.coordinate(position))-width/2))
     out=list(map(tuple,ranges));out[i]=(start,start+width)
     return tuple(out)
 
@@ -69,8 +95,8 @@ def trace_at_cursor(g,x,y,pair=None,profile=None):
         return None
     axis=g.y if g.side else g.x
     value=y if g.side else x
-    row=int(np.floor((value-axis.origin)/axis.step+.5))
-    if not 0<=row<axis.count:return None
+    row=int(np.floor(axis.position(value)+.5))
+    if not 0<=row<axis.count or not axis.trace_has_position(row):return None
     if pair is None:return profile,row
     k=int(x>=0)
     # Prefer the actual side under the cursor; unmatched rows still have

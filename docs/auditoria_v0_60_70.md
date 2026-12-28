@@ -1,0 +1,25 @@
+# v0.60.70 — cámara frontal de cortinas 3D
+
+El menú contextual de una cortina visible incluye `View curtain face-on`. Ajusta únicamente la cámara para mirar horizontalmente, perpendicular a la dirección predominante del recorrido, y encuadra esa capa. Las muestras, geometría, transformaciones y exageración vertical no cambian. Está disponible tanto en escenas conectadas como en archivos de escena reabiertos. Si no se puede determinar una dirección predominante, la cámara no se modifica y se informa al usuario.
+
+En perfiles curvos, la dirección es una aproximación global: no implica que todos sus sectores se vean perpendicularmente. La herramienta no aumenta la resolución ni cambia la referencia vertical. La proporción visual de la cortina sigue dependiendo de la geometría real y de la exageración seleccionada.
+
+Una tanda de 18 pruebas comprobó la herramienta en escenas conectadas y reabiertas, incluidos sectores reales de sísmica, RSD, GPR y radar aéreo; verificó las transformaciones y los hashes originales. Los resultados de versiones anteriores no se contabilizan como validaciones de esta versión. El visor permanece experimental hasta completar la validación integral y de rendimiento.
+
+La batería general de esta versión no se considera aprobada: una ejecución prolongada terminó con una violación de acceso nativa de VTK durante `test_closing_cancels_alignment_worker`, después de otras pruebas 3D. Ejecutar aisladamente `test_scene3d_terrain_curtain_ui.py` dio 4 aprobadas, pero no descarta un fallo acumulativo de recursos gráficos. La estabilidad de ejecuciones prolongadas continúa en investigación.
+
+El menú principal ofrece `3D Mode → Open 3D Viewer`. El visor puede abrirse sin proyecto para acceder a una escena guardada. Las herramientas se agrupan en una barra vertical a la izquierda del árbol y en menús contextuales; la exageración está al pie del árbol. La órbita, el desplazamiento y el zoom se restringen según los límites de objetos visibles como criterio de navegación, no como superficie física.
+
+Al reabrir una escena conservada tras cambiar únicamente el procesamiento, se preparan las cortinas procesadas en segundo plano y se instalan en el mismo proceso 3D. La cámara y las demás capas se conservan; los recortes 3D anteriores se etiquetan como instantáneas previas. Ante cancelación, error de cálculo o cambios de proyecto durante el cálculo se conserva la escena anterior. Dos pruebas reales cubrieron el ciclo con cuatro perfiles completos de Dickson filtrados FFT 100–700 Hz, la escena mixta de cuatro modalidades y hashes sin cambios. La proyección SideVu y el fondo registrado se solicitan desde el menú Scene; reconstruir la escena para incorporarlos requiere confirmación porque otras adiciones exclusivas del 3D no se transfieren.
+
+La regresión 2D seleccionada registró 193 aprobaciones y una omisión por no configurar el RSD en esa ejecución. La ventana 3D vacía permite abrir escenas guardadas sin cargar primero un perfil. Los controles avanzados permanecen en la barra vertical y en los menús contextuales de capas; la atribución de imágenes y las advertencias de referencia se mantienen visibles.
+
+Una prueba sintética secuencial abrió, inicializó, cerró y liberó 120 ventanas 3D en el mismo proceso sin errores. Esto no reproduce las operaciones variadas de la batería completa y no descarta el fallo nativo acumulativo, observado dos veces en esa batería; sigue pendiente localizar su causa.
+
+La instrumentación del ciclo de vida mostró llamadas repetidas a `Finalize` sobre una misma ventana VTK durante el cierre y destrucción de Qt. Se protegió esa operación para que el contexto se finalice una sola vez y se detenga el temporizador nativo. La secuencia reducida que antes produjo una violación de acceso completó cuatro ejecuciones de nueve pruebas cada una después de la protección. Esto es evidencia favorable, pero por sí solo no demuestra que todas las causas de la falla nativa estén eliminadas.
+
+Tras la protección de finalización, la batería 3D completa terminó con 362 pruebas aprobadas y 50 omitidas por datos o servicios no configurados. Esto mejora la evidencia de estabilidad, pero no descarta fallos en otras GPU o usos prolongados. La comprobación de 120 cierres simples se hizo antes de esa protección; la secuencia reducida con superficies se repitió después.
+
+La prueba de decodificación omitida en la tanda 2D se ejecutó aparte con `12MAR24-1523-01.RSD`: 11 pruebas aprobadas en ese módulo, incluida la anteriormente omitida.
+
+Se comprobó visualmente el ejecutable v0.60.70 maximizado con los cuatro perfiles completos de Dickson, sin mapa en línea: barra lateral junto al árbol y opciones de capa mediante clic derecho. Tras ocultar y reabrir el proceso, se transmitió un pasabanda FFT 100–700 Hz preparado para los cuatro perfiles: el ejecutable confirmó la actualización y se observaron las cuatro capas PROCESSED activas, con las originales ocultas. El proceso cerró correctamente y los hashes de los cuatro TXT no cambiaron. Esta comprobación del ejecutable se suma a la prueba de integración del ciclo completo desde el controlador 2D.

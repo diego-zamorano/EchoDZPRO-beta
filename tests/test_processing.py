@@ -104,3 +104,89 @@ def test_stack_cap_and_id():
     for _ in range(128):s=s.add("Gain",1)
     with pytest.raises(ValueError):s.add("Gain",1)
     assert s.remove(1).add("Offset",0).layers[-1].id==129
+
+
+@pytest.mark.parametrize('axis',[0,1])
+@pytest.mark.parametrize('window',[2,3,9,65])
+def test_spatial_mean_uses_local_values_after_large_amplitudes(axis,window):
+    from echodzpro.spatial import moving, AVG
+    values=np.r_[np.full(100,np.float32(1e16)),np.float32(np.nan),np.ones(100,np.float32)].astype(np.float64)
+    a=values[:,None] if axis==0 else values[None,:]
+    actual=moving(a,window,axis,AVG)
+    np.testing.assert_array_equal(actual[150:,0] if axis==0 else actual[0,150:],1.)
+    assert np.isnan(actual[100,0] if axis==0 else actual[0,100])
+
+
+@pytest.mark.parametrize('axis',[0,1])
+@pytest.mark.parametrize('window',[2,3,4,9])
+def test_spatial_mean_matches_independent_nan_windows(axis,window):
+    from echodzpro.spatial import moving, AVG
+    rng=np.random.default_rng(301)
+    a=rng.normal(size=(23,17));a[rng.random(a.shape)<.2]=np.nan
+    expected=np.full(a.shape,np.nan)
+    for i in range(a.shape[0]):
+        for j in range(a.shape[1]):
+            if not np.isfinite(a[i,j]):continue
+            pos=i if axis==0 else j
+            lo=max(0,pos-window//2);hi=min(a.shape[axis],pos+(window+1)//2)
+            values=a[lo:hi,j] if axis==0 else a[i,lo:hi]
+            expected[i,j]=np.mean(values[np.isfinite(values)])
+    np.testing.assert_allclose(moving(a,window,axis,AVG),expected,rtol=1e-13,atol=1e-13,equal_nan=True)
+
+
+def test_spatial_mean_recovers_low_component_inside_cancelling_window():
+    from echodzpro.spatial import moving, AVG
+    a=np.array([[1e16],[1.],[-1e16]],dtype=np.float64)
+    assert moving(a,3,0,AVG)[1,0]==pytest.approx(1/3)
+
+
+def test_spatial_mean_rejects_window_larger_than_scratch_budget():
+    from echodzpro.spatial import moving, AVG
+    with pytest.raises(ValueError, match='working-memory limit'):
+        moving(np.zeros((250001,1)),500002,0,AVG)
+
+
+def test_spatial_mean_avoids_overflow_when_average_is_finite():
+    from echodzpro.spatial import moving, AVG
+    a=np.full((3,1),1e308)
+    np.testing.assert_allclose(moving(a,3,0,AVG),a,rtol=1e-15)
+
+
+def test_spatial_mean_cancels_during_compensated_windows():
+    from echodzpro.spatial import moving, AVG
+    from echodzpro.readers.io import Cancelled
+    a=np.tile(np.array([1e16,1.,-1e16]),1000)[:,None]
+    calls=[]
+    def check():
+        calls.append(1)
+        if len(calls)==2:raise Cancelled('cancel')
+    with pytest.raises(Cancelled):moving(a,3,0,AVG,check=check)
+    assert len(calls)==2
+
+
+def test_spatial_mean_checks_cancellation_between_blocks():
+    from echodzpro.spatial import moving, AVG
+    from echodzpro.readers.io import Cancelled
+    count=0
+    def check():
+        nonlocal count
+        count+=1
+        if count==2:raise Cancelled('cancelled')
+    with pytest.raises(Cancelled):
+        moving(np.ones((10000,256)),9,0,AVG,check=check)
+
+
+@pytest.mark.parametrize('axis',[0,1])
+def test_spatial_mean_matches_direct_windows_at_block_boundaries(axis):
+    from echodzpro.spatial import moving, AVG
+    rng=np.random.default_rng(1701)
+    data=rng.normal(size=(600,600));data[rng.random(data.shape)<.01]=np.nan
+    out=moving(data,65,axis,AVG)
+    for i,j in ((0,0),(1,200),(127,128),(255,255),(300,400),(599,599)):
+        if not np.isfinite(data[i,j]):
+            assert np.isnan(out[i,j]);continue
+        p=i if axis==0 else j
+        lo=max(0,p-32);hi=min(data.shape[axis],p+33)
+        window=data[lo:hi,j] if axis==0 else data[i,lo:hi]
+        expected=np.mean(window[np.isfinite(window)])
+        assert out[i,j]==pytest.approx(expected,rel=1e-12,abs=1e-12)

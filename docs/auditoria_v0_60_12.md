@@ -1,0 +1,9 @@
+# v0.60.12 — Imagen satelital en plano relativo 3D
+
+Cuando el mapa satelital está activado y la escena tiene CRS geográfico, el visor descarga en segundo plano una imagen Esri y la dibuja sobre un plano visual relativo. Puede mostrarse junto a la navegación, cortinas compatibles y la proyección SideVu en planta. Si no hay CRS, no se solicita la imagen. La imagen también se puede volver a solicitar desde Satellite plane.
+
+El plano no es un DEM, una elevación, un nivel de agua ni batimetría. Se utiliza un desplazamiento visual de −0,01 m para evitar que la línea de navegación quede oculta; no debe interpretarse físicamente. El plano se oculta al mostrar un DEM o capas verticales aisladas sin referencia común, y no se permite medir sobre él. Las teselas ausentes no se rellenan: si falta cobertura, se conserva el visor sin imagen y se informa el motivo. Se muestra atribución Esri y las solicitudes contienen índices de tesela, no amplitudes ni nombres de archivo.
+
+La descarga es cancelable entre operaciones de red, con límite de teselas y espera por solicitud. La imagen se muestrea en vértices del plano y no conserva la resolución completa original. La escena y las adquisiciones no se modifican. El visor 3D sigue siendo experimental y quedan pendientes validaciones científicas de superficies y referencias verticales.
+
+Validación: 190 pruebas 3D aprobadas con VTK, datos reales y una descarga Esri autorizada; la prueba integrada comprobó imagen y navegación en un RSD real y conservó el hash original. Se inspeccionó una captura de la escena. La regresión 2D seleccionada registró 96 aprobadas y una omisión por el ZIP histórico no configurado. El ejecutable empaquetado abrió una escena sintética y pasó la verificación portátil en este equipo; la carga de imagen no se comprobó interactivamente en el ejecutable ni en otro PC. La validación integrada de un DEM Copernicus real permanece pendiente.

@@ -1,0 +1,5 @@
+# Comprobación del portable 0.60.81 en Windows
+
+Se abrió `12MAR24-1523-01.RSD` completo en el ejecutable empaquetado, con Traditional como modo inicial. El visor 3D maximizado mostró la cortina y el nombre. Desde su menú contextual se activó `Show track`: apareció el track y el aviso de superposición horizontal simbólica. Al activar ClearVu se desactivó Traditional; al activar el lado Port de SideVu se mantuvo ClearVu y apareció el aviso de que las referencias verticales no están establecidas. Se cerró la escena y se descartó la sesión temporal sin guardar datos.
+
+El autodiagnóstico sintético del ejecutable pasó en AMD Radeon Graphics, OpenGL 4.6.0. No verifica por sí mismo la pantalla del escritorio ni la interpretación científica. Durante la revisión gráfica, las etiquetas de dos modos del mismo RSD quedaron superpuestas; requiere mejorar su presentación. Esta prueba no cubre proyectos mixtos, terreno, agua, distancias entre referencias diferentes ni la estabilidad prolongada. La auditoría incluida en la entrega describe el estado previo a esta inspección y conserva esos límites.

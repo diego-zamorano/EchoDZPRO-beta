@@ -34,6 +34,30 @@ def section(tmp_path):
     return source, profile
 
 
+def test_airborne_segy_preserves_navigation_and_rejects_nonuniform_time(section, tmp_path):
+    from echodzpro.layer_export import export_layer
+    from echodzpro.projects.model import Entry
+    from echodzpro.readers.rsd_project import import_recording
+
+    source, profile = section
+    entry = Entry("test", source, profile, PickingCatalog(profile))
+    sgy = export_layer(entry, 0, tmp_path / "airborne.sgy", source_crs="EPSG:32718")
+    restored = import_recording(sgy).project.entries[0].profile
+    assert restored.navigation_sha256 == profile.navigation_sha256
+    assert restored.coordinates.crs == "EPSG:32718"
+    np.testing.assert_array_equal(restored.coordinates.z, profile.coordinates.z)
+    irregular = Profile(
+        source=profile.source, modality=profile.modality, amplitudes=profile.amplitudes,
+        valid_mask=profile.valid_mask, record_ids=profile.record_ids,
+        amplitude_unit=profile.amplitude_unit, coordinates=profile.coordinates,
+        sample_axes=[Axis("two_way_time", [12.5, 15., 17.500001, 20.000001], "ns")],
+    )
+    entry = Entry("test", source, irregular, PickingCatalog(irregular))
+    with pytest.raises(ValueError, match="uniform native time sampling"):
+        export_layer(entry, 0, tmp_path / "irregular.sgy")
+    assert not (tmp_path / "irregular.sgy").exists()
+
+
 def test_airborne_section_round_trip(section, tmp_path, monkeypatch):
     source, p = section
     stack = Stack().add(radar_filters.MANUAL, (2,))

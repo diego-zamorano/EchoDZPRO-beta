@@ -2,6 +2,66 @@
 from echodzpro.rsd_crs import crs_options, effective_rsd_crs, is_rsd
 
 
+def named_crs_options(kind="both", current=None, include_unassigned=True):
+    """CRS choices by name; authority codes are internal, never requested as input."""
+    return _named_crs_options(kind, current, include_unassigned)
+
+
+from functools import lru_cache
+@lru_cache(maxsize=32)
+def _named_crs_options(kind, current, include_unassigned):
+    from pyproj.database import query_crs_info
+    if kind not in ("geographic", "projected", "both"):
+        raise ValueError("Unknown coordinate-system category.")
+    types = (["GEOGRAPHIC_2D_CRS"] if kind == "geographic" else
+             ["PROJECTED_CRS"] if kind == "projected" else
+             ["GEOGRAPHIC_2D_CRS", "PROJECTED_CRS"])
+    infos = query_crs_info(auth_name="EPSG", pj_types=types, allow_deprecated=False)
+    entries = []
+    if include_unassigned:
+        entries.append(("Unknown / unassigned", None))
+    preferred = []
+    if kind in ("geographic", "both"):
+        preferred.append(("WGS 84 — latitude / longitude", "EPSG:4326"))
+    if kind in ("projected", "both"):
+        preferred.extend((f"WGS 84 / UTM zone {zone}{hemi}", f"EPSG:{base+zone}")
+                         for hemi, base in (("S",32700),("N",32600))
+                         for zone in ((18,19,*[z for z in range(1,61) if z not in (18,19)]) if hemi == "S" else range(1,61)))
+    entries.extend(preferred)
+    used = {code for _, code in entries}
+    labels = {label for label, _ in entries}
+    for info in sorted(infos, key=lambda item: (item.name.casefold(), item.code)):
+        code = f"{info.auth_name}:{info.code}"
+        if code in used:
+            continue
+        label = info.name
+        if label in labels:
+            area = info.area_of_use.name if info.area_of_use else "other area"
+            label = f"{label} — {area}"
+        if label in labels:
+            label = f"{label} ({info.auth_name} {info.code})"
+        entries.append((label, code)); labels.add(label); used.add(code)
+    if current and current not in used:
+        from pyproj import CRS
+        try:
+            name = CRS.from_user_input(current).name
+        except Exception:
+            name = "Previously selected coordinate system"
+        entries.append((f"{name} — current", current))
+    return tuple(entries)
+
+
+def choose_named_crs(parent, title, message, *, kind="both", current=None, allow_unassigned=True):
+    from PySide6.QtWidgets import QInputDialog
+    options = named_crs_options(kind, current, allow_unassigned)
+    initial = next((i for i, (_, code) in enumerate(options) if code == current), 0)
+    label, ok = QInputDialog.getItem(parent, title, message,
+                                      [name for name, _ in options], initial, False)
+    if not ok:
+        return None, False
+    return dict(options)[label], True
+
+
 def key(p):
     suffix = f"/navigation/{p.navigation_sha256}" if p.navigation_sha256 is not None else ""
     return f"reference/{p.source.sha256}/{p.source.stream}{suffix}"
@@ -85,27 +145,10 @@ def select_reference(window,active,project,compare):
             settings.setValue(key(p),choice)
             settings.sync()
             return True
-    if c.x_unit == c.y_unit == "deg":
-        options = list(crs_options(current))
-    else:
-        options = [("Local XY / unassigned",None)]
-        if c.x_unit == c.y_unit == "m":
-            options += [(f"WGS 84 / UTM zone {zone}{side} (EPSG:{base+zone})", f"EPSG:{base+zone}")
-                        for side,base in (("S",32700),("N",32600)) for zone in range(1,61)]
-        if current and current not in dict(options).values():
-            options.append((current,current))
-    options.append(("Other horizontal CRS...","custom"))
-    selected = next(i for i,(_,code) in enumerate(options) if code==current)
-    label,ok = QInputDialog.getItem(window,"Coordinate reference system",
+    code,ok = choose_named_crs(window,"Coordinate reference system",
         f"{active.path.name}\nSource coordinates ({c.x_unit}, {c.y_unit}). Remembered on this PC.",
-        [name for name,_ in options],selected,False)
-    if not ok:
-        return
-    code = dict(options)[label]
-    if code == "custom":
-        code,ok = QInputDialog.getText(window,"Horizontal CRS","EPSG code or CRS name:")
-        if not ok or not code.strip():
-            return
+        kind="geographic" if c.x_unit == c.y_unit == "deg" else "projected", current=current)
+    if not ok:return
     try:
         if code:
             code = _source(p,code)[0].to_string()

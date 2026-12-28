@@ -8,7 +8,7 @@ set "REPORT=%TEMP%\EchoDZPRO-beta-%RANDOM%.log"
 echo EchoDZPRO Windows runtime verification > "%REPORT%"
 ver >> "%REPORT%"
 for %%A in (--version --check --smoke-gui) do (
-    ".\EchoDZPRO.exe" %%A >> "%REPORT%" 2>&1
+    ".\EchoDZPRO-CLI.exe" %%A >> "%REPORT%" 2>&1
     if errorlevel 1 goto fail
 )
 findstr /C:"Band-pass, UTM 18S and GeoTIFF OK" "%REPORT%" >nul || goto fail

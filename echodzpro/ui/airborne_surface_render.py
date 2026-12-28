@@ -6,7 +6,7 @@ import numpy as np
 
 from echodzpro.airborne_surface import SurfaceReference, instrument_to_surface_time
 from echodzpro.domain import Modality, Profile
-from .viewer import DisplayAxis, Frame, Geometry, _indices, geometry, sample_grid
+from .viewer import DistanceAxis, DisplayAxis, Frame, Geometry, _indices, geometry, sample_grid
 
 
 class AirborneSurfaceView:
@@ -66,16 +66,23 @@ class AirborneSurfaceView:
         return samples, in_trace & self._profile.valid_mask[samples, traces]
 
     def render(self, viewport=None, *, max_samples=1024, max_traces=2048,
-               processing=None, preview_cache=None):
+               processing=None, preview_cache=None, horizontal_axis=None):
         """Return a regular image, cropped and reduced to the viewport budget."""
         if not all(type(n) is int and 1 <= n <= 4096 for n in (max_samples, max_traces)):
             raise ValueError("Invalid render pixel budget.")
         g = self.geometry
-        x, y = g.bounds if viewport is None else viewport
-        tw, sw = g.x.window(x), g.y.window(y)
+        axis = g.x if horizontal_axis is None else horizontal_axis
+        x, y = (axis.bounds, g.y.bounds) if viewport is None else viewport
+        tw, sw = axis.window(x), g.y.window(y)
         if tw is None or sw is None:
             return None
-        rows, traces = _indices(*sw, max_samples), _indices(*tw, max_traces)
+        rows = _indices(*sw, max_samples)
+        if isinstance(axis, DistanceAxis):
+            display_traces, (x0, x1), blank = axis.raster(x, tw, max_traces)
+            traces, inverse = np.unique(display_traces, return_inverse=True)
+        else:
+            display_traces = traces = _indices(*tw, max_traces)
+            x0, x1 = axis.edges(*tw)
         data = np.empty((len(rows), len(traces)), dtype=float)
         offsets = rows + self._first
         active = processing is not None and any(layer.visible for layer in processing.layers)
@@ -93,9 +100,12 @@ class AirborneSurfaceView:
             else:
                 values = self._profile.amplitudes[samples, columns]
             data[:, start:start + len(columns)] = np.where(valid, values, np.nan)
-        x0, x1 = g.x.edges(*tw)
+        if isinstance(axis, DistanceAxis):
+            data = data[:, inverse]
+            data[:, blank] = np.nan
+            display_traces = np.where(blank, -1, display_traces)
         y0, y1 = g.y.edges(*sw)
-        return Frame(data, (x0, y0, x1 - x0, y1 - y0), rows, traces,
+        return Frame(data, (x0, y0, x1 - x0, y1 - y0), rows, display_traces,
                      len(rows) < sw[1] - sw[0] or len(traces) < tw[1] - tw[0])
 
     @staticmethod
@@ -106,7 +116,8 @@ class AirborneSurfaceView:
         cols, rows = len(frame.trace_indices), len(frame.sample_indices)
         col = min(cols - 1, math.floor((x - x0) / width * cols))
         row = min(rows - 1, math.floor((y - y0) / height * rows))
-        return int(frame.trace_indices[col]), int(frame.sample_indices[row])
+        trace = int(frame.trace_indices[col])
+        return None if trace < 0 else (trace, int(frame.sample_indices[row]))
 
     def trace_at(self, x, y, frame):
         """Return the represented trace even when this pixel has no sample."""

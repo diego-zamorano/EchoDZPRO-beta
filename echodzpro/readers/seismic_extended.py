@@ -68,9 +68,13 @@ def segy_info(path,token=None):
     b=src.read(3200,400,token=token)
     endian=">" if c.evidence.startswith("big") else "<"
     dt,ns,code,ext=[struct.unpack_from(endian+"H",b,i)[0] for i in (16,20,24,304)]
+    rev2='EchoDZPRO seismic SEG-Y Rev 2.1' in c.evidence
+    if rev2:
+        ns=struct.unpack_from('>I',b,68)[0]
+        dt=struct.unpack_from('>d',b,72)[0]
     start=3600+3200*ext; width=2 if code==3 else 4
     nt=(src.size-start)//(240+ns*width)
-    return dict(ns=ns,nt=nt,dt=dt/1000.,start=start,code=code,width=width,endian=endian,measure=struct.unpack_from(endian+"H",b,54)[0])
+    return dict(ns=ns,nt=nt,dt=dt/1000.,start=start,code=code,width=width,endian=endian,measure=struct.unpack_from(endian+"H",b,54)[0],rev2=rev2)
 
 def ibm32(data,endian):
     """IBM hexadecimal float, computed in float64 before checked conversion."""
@@ -182,7 +186,7 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
         if type(samples_per_trace) is not int or samples_per_trace<2 or src.size%(4*samples_per_trace):raise InvalidRecording("BIN requires confirmed samples per trace and exact Float32 trace-major size.")
         if not isinstance(sample_rate_hz,(int,float)) or not math.isfinite(sample_rate_hz) or sample_rate_hz<=0:raise InvalidRecording("BIN requires confirmed sampling frequency.")
         ns=samples_per_trace;nt=src.size//(4*ns);dt=1000/sample_rate_hz;t0=0.;start=0;head=0;dtype="<f4";stream="bubbles:bin";ref="raw trace-major little-endian Float32";unit=None
-    elif ext in (".sgy",".segy"):
+    elif ext in (".sgy",".segy",".seg"):
         info=segy_info(path,token);ns,nt,dt,start,code,width,en,measure=[info[k] for k in ("ns","nt","dt","start","code","width","endian","measure")]
         t0=None;head=240;dtype={1:"f8",2:"i4",3:"i2",5:"f4"}[code];stream="segy:section";ref=f"SEG-Y format {code}; {en}";unit="m" if measure==1 else "ft" if measure==2 else "unknown"
     else:
@@ -197,7 +201,16 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
         if reverse_csv or (dat_metadata is not None and dat_metadata["reference"] == reversed_ref):
             ref = reversed_ref
     if not math.isfinite(dt) or dt<=0:raise InvalidRecording("Invalid sample interval.")
-    _budget(ns,nt,dtype,max_profile_bytes,cache_directory)
+    delay_geometry=None
+    if stream=="segy:section" and not info.get('rev2',False):
+        from .segy_delay_preflight import inspect_delay_geometry
+        candidate=inspect_delay_geometry(path,token=token,max_traces=max(1,nt),max_grid_cells=2**63-1)
+        if len(set(candidate.delays_ms))>1 or candidate.delays_ms[0]<0:
+            if not candidate.aligned:raise UnsupportedFormat("Variable SEG-Y delays are not aligned to the sampling interval.")
+            if candidate.grid_samples*nt>100_000_000:raise BudgetExceeded("Aligned SEG-Y grid exceeds cell budget.")
+            delay_geometry=candidate
+    grid_ns=delay_geometry.grid_samples if delay_geometry else ns
+    _budget(grid_ns,nt,dtype,max_profile_bytes,cache_directory)
     extension=None
     valid=None
     records=np.arange(1,nt+1,dtype=np.int64)
@@ -210,7 +223,11 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
             traces=hashlib.sha256()
             records=product["records"]
             amplitude_unit=product["amplitude_unit"]
-    raw=decode_grid((ns,nt),np.dtype(dtype).newbyteorder("="),cache_directory)
+    if delay_geometry and extension is not None:raise UnsupportedFormat("Variable delay in an EchoDZPRO extension is unsupported.")
+    raw=decode_grid((grid_ns,nt),np.dtype(dtype).newbyteorder("="),cache_directory)
+    if delay_geometry:
+        raw[:]=0
+        valid=decode_grid((grid_ns,nt),bool,cache_directory);valid[:]=False
     xyz=np.full((nt,3),np.nan); units=set()
     digest=hashlib.sha256()
     with src.path.open("rb") as f:
@@ -236,7 +253,7 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
                 delay=struct.unpack_from(en+"h",h,108)[0]
                 if tr_ns not in (0,ns) or tr_dt not in (0,round(dt*1000)):raise UnsupportedFormat("Variable SEG-Y sampling not supported.")
                 if t0 is None:t0=float(delay)
-                elif t0!=delay:raise UnsupportedFormat("Variable SEG-Y trace delay not supported.")
+                elif t0!=delay and not delay_geometry:raise UnsupportedFormat("Variable SEG-Y trace delay not supported.")
                 v=ibm32(b,en) if code==1 else np.frombuffer(b,dtype=en+dtype)
                 sc,cs,cu=struct.unpack_from(en+"hh",h,68)+(struct.unpack_from(en+"h",h,88)[0],)
                 scale=lambda n:1. if n==0 else n if n>0 else 1./abs(n)
@@ -257,7 +274,10 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
                 xyz[j]=[x,y,z]
             else:v=np.frombuffer(b,dtype=dtype)
             if not np.isfinite(v).all():raise InvalidRecording(f"Nonfinite sample in trace {j+1}.")
-            raw[:,j]=v
+            if delay_geometry:
+                k=(delay*1000-delay_geometry.first_us)//delay_geometry.interval_us
+                raw[k:k+ns,j]=v;valid[k:k+ns,j]=True
+            else:raw[:,j]=v
             if progress and j%64==0:progress("Reading "+stream,j,nt)
         if f.read(1):raise InvalidRecording("Unexpected trailing bytes.")
         src._verify(f)
@@ -280,13 +300,16 @@ def read_extended(path,*,sample_rate_hz=None,samples_per_trace=None,csv_path=Non
                     raise InvalidRecording("Conflicting SEG-Y CRS.")
                 dat_metadata["coordinates"]["crs"]=crs
     coords,axes=_gps(path,nt,coords,[],csv_path,crs,token,dat_metadata,reverse_csv)
-    if dat_metadata is not None and (dat_metadata["ns"]!=ns or not math.isclose(dat_metadata["dt"],dt,rel_tol=1e-12) or dat_metadata["reference"]!=ref):raise InvalidRecording("Saved seismic geometry/header differs from source.")
+    if dat_metadata is not None and (dat_metadata["ns"]!=grid_ns or not math.isclose(dat_metadata["dt"],dt,rel_tol=1e-12) or dat_metadata["reference"]!=ref):raise InvalidRecording("Saved seismic geometry/header differs from source.")
     sha=digest.hexdigest()
     if src.sha256(token=token)!=sha:raise SourceChanged("Seismic source changed during import.")
     if stream.startswith("reflex:") and reflex_info(path)["header_sha"]!=info["header_sha"]:raise SourceChanged("ReflexW companion changed during import.")
     raw,valid=grid_snapshots(raw,valid,cache_directory,max_profile_bytes,token.check)
+    grid_t0=delay_geometry.first_us/1000 if delay_geometry else float(t0)
     p=Profile(source=SourceIdentity(sha,stream),modality="Seismics",amplitudes=raw,record_ids=records,valid_mask=valid,
-              amplitude_unit=amplitude_unit,sample_axes=[Axis("two_way_time",float(t0)+np.arange(ns,dtype=float)*dt,"ms",ref)],trace_axes=axes,coordinates=coords)
+              amplitude_unit=amplitude_unit,sample_axes=[Axis("two_way_time",grid_t0+np.arange(grid_ns,dtype=float)*dt,"ms",ref)],trace_axes=axes,coordinates=coords,
+              segy_delays_ms=None if delay_geometry is None else delay_geometry.delays_ms,
+              segy_native_samples=None if delay_geometry is None else ns)
     if progress:progress("Decoded "+stream,nt,nt)
     token.check()
     return p

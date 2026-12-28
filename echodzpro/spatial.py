@@ -1,11 +1,14 @@
 """Seismic spatial operators in the native sample and record grids."""
 import math
 import numpy as np
-from scipy.ndimage import minimum_filter1d,maximum_filter1d
+from scipy.ndimage import minimum_filter1d,maximum_filter1d,correlate1d
 
 STRIPE="Stripe compensation"
 MEAN="Running mean X"
 SUB="Subtract running mean X"
+SEG_MEAN="Segmented running mean X"
+SEG_SUB="Segmented subtract running mean X"
+SEG_DIFF="Segmented trace difference"
 STACK="Stack local"
 BACKGROUND="Remove background"
 DIFF="Trace difference"
@@ -22,6 +25,8 @@ RMS_FIELDS=("RMS window (ms)", "Neighbours per side", "Relative threshold (%)", 
 DROPOUT=(MASK,REPAIR,LOW_MASK,LOW_REPAIR)
 XY=(AVG,MED,DILATE,ERODE)
 WINDOW=("Window (traces)",)
+SEG_PARAMS={SEG_MEAN:("Window (traces)","Maximum GPS gap (m)","CRS EPSG"), SEG_SUB:("Window (traces)","Maximum GPS gap (m)","CRS EPSG")}
+SEG_PARAMS[SEG_DIFF]=("Maximum GPS gap (m)","CRS EPSG")
 PARAMS={LOW_MASK:RMS_FIELDS,LOW_REPAIR:RMS_FIELDS+("Maximum gap (traces)","Minimum signed correlation"),
         STRIPE:WINDOW+("Maximum gain",),MEAN:WINDOW,SUB:WINDOW,STACK:WINDOW,
         BACKGROUND:(),DIFF:(),TAPER:("Edge (ms)","Edge (traces)"),
@@ -42,8 +47,12 @@ def defaults(op,fs,ns):
 
 
 def validate(op,p,fs,ns):
-    if not fs or fs<=0 or len(p)!=len(PARAMS[op]) or not all(math.isfinite(x) and x>=0 for x in p):
+    if not fs or fs<=0 or len(p)!=len((SEG_PARAMS|PARAMS)[op]) or not all(math.isfinite(x) and x>=0 for x in p):
         raise ValueError("Invalid spatial parameters.")
+    if op in (SEG_MEAN,SEG_SUB) and (not 1<=p[0]<=4096 or int(p[0])!=p[0] or p[1]<=0 or int(p[2])!=p[2] or p[2]<=0):
+        raise ValueError('Invalid segment window, maximum GPS gap or coordinate reference.')
+    if op==SEG_DIFF and (p[0]<=0 or p[1]<=0 or int(p[1])!=p[1]):
+        raise ValueError('Invalid maximum GPS gap or coordinate reference.')
     if op in (LOW_MASK,LOW_REPAIR):
         dt=1000/fs
         if (ns<3 or not dt<=p[0]<=ns*dt or not dt<=p[3]<=ns*dt or not .1<=p[2]<=80
@@ -63,6 +72,7 @@ def validate(op,p,fs,ns):
 
 
 def halo(op,p):
+    if op==SEG_DIFF:return 1
     if op==LOW_MASK:return int(p[1])
     if op==LOW_REPAIR:return int(p[1]+p[4]+1)
     if op in (DIFF,MASK,REPAIR):return 1
@@ -74,8 +84,47 @@ def mean(x,axis):
     n=np.isfinite(x).sum(axis=axis,keepdims=True)
     return np.nansum(x,axis=axis,keepdims=True)/np.maximum(n,1)
 
+def navigation_segments(profile, max_gap_m, source_crs):
+    """Explicit metric gap limit; missing positions are segment zero."""
+    from pyproj import CRS, Transformer
+    from pyproj.exceptions import ProjError
+    if isinstance(max_gap_m,bool) or not np.isfinite(max_gap_m) or max_gap_m<=0:
+        raise ValueError('Maximum navigation gap must be positive and finite.')
+    c=profile.coordinates
+    if c is None or not source_crs:
+        raise ValueError('Navigation and a named coordinate reference are required.')
+    try:
+        crs=CRS.from_user_input(source_crs)
+        if c.crs and not CRS.from_user_input(c.crs).equals(crs):
+            raise ValueError('The processing reference conflicts with the recorded coordinate reference.')
+        units=(c.x_unit,c.y_unit)
+        if units==('deg','deg') and crs.is_geographic:
+            good=c.horizontal_valid & (np.abs(c.x)<=180) & (np.abs(c.y)<=90)
+            x,y=c.x,c.y
+        elif units==('m','m') and crs.is_projected and all(abs(a.unit_conversion_factor-1)<1e-12 for a in crs.axis_info[:2]):
+            good=c.horizontal_valid
+            x,y=Transformer.from_crs(crs,4326,always_xy=True,allow_ballpark=False).transform(c.x,c.y)
+            x,y=np.asarray(x),np.asarray(y)
+            good &= np.isfinite(x)&np.isfinite(y)&(np.abs(y)<=90)&(np.abs(x)<=180)
+            crs=CRS.from_epsg(4326)
+        else:raise ValueError('Navigation units and coordinate reference do not match.')
+        adjacent=good[:-1]&good[1:]
+        distances=np.full(len(good)-1,np.nan)
+        from .distances import geodesic_inverse
+        _,_,dist=geodesic_inverse(crs.get_geod(),np.asarray(x[:-1])[adjacent],np.asarray(y[:-1])[adjacent],np.asarray(x[1:])[adjacent],np.asarray(y[1:])[adjacent])
+        distances[adjacent]=dist
+    except ProjError as exc:raise ValueError('Cannot calculate navigation distances.') from exc
+    breaks=(~adjacent)|(~np.isfinite(distances))|(distances>max_gap_m)|(np.abs(np.diff(profile.record_ids))!=1)
+    segments=np.zeros(len(good),dtype=np.int64)
+    label=0
+    for i in range(len(good)):
+        if good[i]:
+            if i==0 or breaks[i-1]:label+=1
+            segments[i]=label
+    return segments
 
-def moving(x,n,axis,kind):
+
+def moving(x,n,axis,kind,*,check=None):
     # Left-biased even windows. Shrink endpoints, preserve missing centres.
     n=min(n,2*x.shape[axis])
     if n==1:return x.copy()
@@ -96,17 +145,68 @@ def moving(x,n,axis,kind):
             if good.any():target[good]=np.nanmedian(w[good],axis=-1)
         y=np.moveaxis(out,0,axis)
     else:
+        if n > 500000:
+            raise ValueError("Spatial averaging window exceeds the working-memory limit.")
         a=np.moveaxis(x,axis,0)
-        k=np.arange(len(a))
-        lo=np.maximum(0,k-n//2)
-        hi=np.minimum(len(a),k+(n+1)//2)
-        def sums(z):
-            prefix=np.vstack((np.zeros((1,a.shape[1])),np.cumsum(z,axis=0)))
-            return prefix[hi]-prefix[lo]
-        count=sums(np.isfinite(a))
-        y=np.moveaxis(sums(np.where(np.isfinite(a),a,0.))/np.maximum(1,count),0,axis)
+        out=np.full(a.shape,np.nan,dtype=np.float64)
+        left=n//2; right=(n-1)//2
+        width=max(1,min(a.shape[1],250000//(n+128)))
+        weights=np.ones(n)
+        for c in range(0,a.shape[1],width):
+            stop=min(a.shape[1],c+width)
+            step=max(1,250000//(stop-c)-n)
+            for j in range(0,len(a),step):
+                if check:check()
+                end=min(len(a),j+step)
+                lo=max(0,j-left); hi=min(len(a),end+right)
+                block=a[lo:hi,c:stop]
+                valid=np.isfinite(block); clean=np.where(valid,block,0.)
+                with np.errstate(over="ignore",invalid="ignore"):
+                    sums=correlate1d(clean,weights,axis=0,mode="constant",cval=0.)
+                    count=correlate1d(valid.astype(float),weights,axis=0,mode="constant",cval=0.)
+                    magnitude=correlate1d(np.abs(clean),weights,axis=0,mode="constant",cval=0.)
+                    means=sums/np.maximum(count,1)
+                    unstable=(count>1)&((~np.isfinite(sums))|(~np.isfinite(magnitude))|((magnitude>0)&(np.abs(sums)<magnitude*1e-8)))
+                unstable[:j-lo]=False;unstable[end-lo:]=False
+                for k,(row,col) in enumerate(np.argwhere(unstable)):
+                    if check and k%64==0:check()
+                    values=block[max(0,row-left):min(len(block),row+right+1),col]
+                    values=values[np.isfinite(values)]
+                    try:means[row,col]=math.fsum(float(v)/len(values) for v in values)
+                    except OverflowError:means[row,col]=np.nan
+                means[~valid]=np.nan
+                out[j:end,c:stop]=means[j-lo:end-lo]
+        y=np.moveaxis(out,0,axis)
     y[~np.isfinite(x)]=np.nan
     return y
+
+
+def moving_segmented(x, n, segments, kind, *, check=None):
+    """Move along traces without crossing caller-supplied segment boundaries.
+
+    Zero labels are unlocated traces and become NoData. Segments must be
+    contiguous; this function does not infer gaps or choose a distance limit.
+    """
+    x=np.asarray(x,dtype=float)
+    labels=np.asarray(segments)
+    if x.ndim!=2 or labels.shape!=(x.shape[1],) or labels.dtype.kind not in 'iu' or np.any(labels<0):
+        raise ValueError('Provide one nonnegative integer segment per trace.')
+    if type(n) is not int or n<1 or kind not in (MEAN,SUB,STACK):
+        raise ValueError('Invalid segmented trace operation or window.')
+    out=x.copy()
+    boundaries=np.r_[0,np.flatnonzero(labels[1:]!=labels[:-1])+1,len(labels)]
+    seen=set()
+    for lo,hi in zip(boundaries[:-1],boundaries[1:]):
+        label=int(labels[lo])
+        if not label:
+            out[:,lo:hi]=np.nan
+            continue
+        if label in seen:raise ValueError('Segment labels must be contiguous.')
+        seen.add(label)
+        block=x[:,lo:hi]
+        result=moving(block,n,1,AVG,check=check)
+        out[:,lo:hi]=block-result if kind==SUB else result
+    return out
 
 
 def dropout(x,run,correlation,records=None):
@@ -131,15 +231,28 @@ def dropout(x,run,correlation,records=None):
     return y
 
 
-def apply(op,p,fs,x,*,offset=0,total=None,background=None,records=None):
+def apply(op,p,fs,x,*,offset=0,total=None,background=None,records=None,segments=None,check=None):
     ns,nt=x.shape
     validate(op,p,fs,ns)
     total=nt if total is None else total
-    if op in XY:
+    if op==SEG_DIFF:
+        if segments is None:raise ValueError('Explicit navigation segments are required.')
+        labels=np.asarray(segments)
+        if labels.shape!=(nt,) or labels.dtype.kind not in 'iu' or np.any(labels<0):raise ValueError('Invalid navigation segments.')
+        y=np.full(x.shape,np.nan)
+        for j in range(nt):
+            if labels[j]==0:continue
+            if j==0 and offset>0:continue  # Previous trace lies outside this block.
+            if j==0 or labels[j]!=labels[j-1]:y[:,j]=np.where(np.isfinite(x[:,j]),0.,np.nan)
+            else:y[:,j]=x[:,j]-x[:,j-1]
+    elif op in (SEG_MEAN,SEG_SUB):
+        if segments is None:raise ValueError('Explicit navigation segments are required.')
+        y=moving_segmented(x,int(p[0]),segments,MEAN if op==SEG_MEAN else SUB,check=check)
+    elif op in XY:
         m=max(2,math.floor(p[0]*fs/1000+.5))
-        y=moving(moving(x,m,0,op),int(p[1]),1,op)
+        y=moving(moving(x,m,0,op,check=check),int(p[1]),1,op,check=check)
     elif op in (MEAN,STACK,SUB):
-        y=moving(x,int(p[0]),1,AVG)
+        y=moving(x,int(p[0]),1,AVG,check=check)
         if op==SUB:y=x-y
     elif op==BACKGROUND:
         y=x-(mean(x,1) if background is None else background)
@@ -176,21 +289,22 @@ def grid(stack,profile,si,ti,*,out=None,check=None):
             source = stack
             if index == len(stack.layers)-1:
                 if out is None:
-                    return migration.migrated_grid(source,index,profile,si,ti)
+                    return migration.migrated_grid(source,index,profile,si,ti,check=check)
                 width=max(1,min(48,1000000//profile.shape[0]))
                 for start in range(0,len(ti),width):
                     if check:check()
                     part=slice(start,start+width)
-                    out[:,part]=migration.migrated_grid(source,index,profile,si,ti[part])
+                    out[:,part]=migration.migrated_grid(source,index,profile,si,ti[part],check=check)
                 return out
             stack = Stack(source.layers[index+1:],stack.next_id)
             break
     fs=sample_rate(profile)
     ns,nt=profile.shape
     distance=stack.distance(profile)
+    segments={l.id:navigation_segments(profile,l.value[0] if l.operation==SEG_DIFF else l.value[1],f'EPSG:{int(l.value[1] if l.operation==SEG_DIFF else l.value[2])}') for l in stack.layers if l.visible and l.operation in (SEG_MEAN,SEG_SUB,SEG_DIFF)}
     backgrounds={}
     def blocks(s,indices):
-        margin=sum(halo(l.operation,l.value) for l in s.layers if l.visible and l.operation in PARAMS)
+        margin=sum(halo(l.operation,l.value) for l in s.layers if l.visible and l.operation in (PARAMS|SEG_PARAMS))
         width=max(1,min(256,1500000//ns))
         start=0
         while start<len(indices):
@@ -205,10 +319,11 @@ def grid(stack,profile,si,ti,*,out=None,check=None):
                 raw,protected=profile.amplitudes[:,sl],None
             else:
                 raw,protected=migration.migrated_grid(source,index,profile,np.arange(ns),
-                                                      np.arange(lo,hi),return_mask=True)
+                                                      np.arange(lo,hi),return_mask=True,check=check)
             y=s.evaluate(raw,profile.valid_mask[:,sl],fs=fs,
                 records=profile.record_ids[sl],distance=None if distance is None else distance[sl],
-                offset=lo,total=nt,backgrounds=backgrounds,protected=protected)
+                offset=lo,total=nt,backgrounds=backgrounds,protected=protected,
+                segments={key:value[sl] for key,value in segments.items()},profile=profile,check=check)
             yield slice(start,stop),y[:,selected]
             start=stop
     for k,l in enumerate(stack.layers):

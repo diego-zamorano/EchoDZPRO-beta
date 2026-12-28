@@ -107,6 +107,85 @@ def interpretation_rows(p,catalog,marks,source_crs,origin,token,pair=None,*,geog
                       "flat bed estimate" if position else "display",group=group,vertex=vertex,position=position)
 
 
+
+def _rsd_kmz(q, p, catalog, rows, info, token):
+    """One KML object per RSD series; retain every original row in CSV.
+
+    Missing samples and antimeridian crossings split lines. Isolated points
+    remain in the CSV, rather than creating thousands of map pins.
+    """
+    root,doc=_kml()
+    positions={int(record):i for i,record in enumerate(p.record_ids)}
+    colors={} if catalog is None else {h.id:h.color for h in catalog.horizons}
+    groups={}; run=[]; active=None; previous=None
+    exported=omitted=isolated=segments=visible_points=0
+
+    def geometry_for(key,label):
+        if key in groups:return groups[key]
+        kind,group=key
+        rgb=colors.get(group,'#00B9D6') if kind=='horizon' else '#FF8C00'
+        if not isinstance(rgb,str) or len(rgb)!=7 or not rgb.startswith('#'):
+            rgb='#00B9D6'
+        style_id=('horizon-'+str(group)) if kind=='horizon' else 'recorded-bottom'
+        style=_tag(doc,'Style');style.set('id',style_id)
+        line=_tag(style,'LineStyle');_tag(line,'color','ff'+rgb[5:7]+rgb[3:5]+rgb[1:3]);_tag(line,'width','3')
+        _tag(_tag(style,'LabelStyle'),'scale','0')
+        mark=_tag(doc,'Placemark');_tag(mark,'name',label);_tag(mark,'styleUrl','#'+style_id)
+        multi=_tag(mark,'MultiGeometry');groups[key]=multi
+        return multi
+
+    def flush():
+        nonlocal run,isolated,segments,visible_points
+        if len(run)==1:isolated+=1
+        elif len(run)>1:
+            token.check()
+            line=_tag(geometry_for(active[0],active[1]),'LineString')
+            _tag(line,'tessellate','1');_tag(line,'altitudeMode','clampToGround')
+            _tag(line,'coordinates',' '.join(f'{lon:.12f},{lat:.12f}' for lon,lat in run))
+            segments+=1;visible_points+=len(run)
+        run=[]
+
+    with zipfile.ZipFile(q,'w',zipfile.ZIP_DEFLATED,allowZip64=True) as z:
+        with z.open('interpretation.csv','w') as raw:
+            with io.TextIOWrapper(raw,encoding='utf-8',newline='',write_through=True) as text:
+                writer=csv.writer(text);writer.writerow(FIELDS)
+                for r in rows():
+                    token.check();writer.writerow(r)
+                    kind=r[1];valid=r[3] is not None and r[7] is not None and r[8] is not None
+                    if valid:exported+=1
+                    else:omitted+=1
+                    if kind in ('horizon','bottom'):
+                        key=(kind,r[15]);label=r[2]
+                        current=(key,label)
+                        position=positions.get(int(r[0]))
+                        if active!=current:
+                            flush();active=current;previous=None
+                        if not valid or position is None:
+                            flush();previous=None;continue
+                        lon,lat=float(r[7]),float(r[8])
+                        if previous is not None and (position!=previous[0]+1 or abs(lon-previous[1])>180):
+                            flush()
+                        run.append((lon,lat));previous=(position,lon)
+                        continue
+                    flush();active=None;previous=None
+                    if not valid:continue
+                    mark=_tag(doc,'Placemark');_tag(mark,'name',r[2])
+                    extra=_tag(mark,'ExtendedData')
+                    for k,v in zip(FIELDS,r):
+                        if v is not None:
+                            item=_tag(extra,'Data');item.set('name',k);_tag(item,'value',v)
+                    _tag(_tag(mark,'Point'),'coordinates',f'{r[7]:.12f},{r[8]:.12f}')
+                flush()
+        if not exported:raise ValueError('No exportable observations in this view.')
+        info.update(exported=exported,omitted=omitted,displayed_track_points=visible_points,
+                    track_segments=segments,isolated_track_points=isolated,
+                    kml_display='RSD horizons and recorded bottom as ground-clamped lines; isolated points only in CSV',
+                    full_interpretation='interpretation.csv (WGS 84 coordinates)')
+        token.check()
+        z.writestr('doc.kml',ET.tostring(root,encoding='utf-8',xml_declaration=True))
+        z.writestr('metadata.json',json.dumps(info))
+
+
 def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=None,
                           crs_origin=None,token=None,horizon_id=None,percent=100.):
     token=token or CancellationToken()
@@ -153,6 +232,9 @@ def export_interpretation(p,path,*,catalog=None,marks=(),pair=None,source_crs=No
         yield from interpretation_rows(p,catalog,marks,source_crs,crs_origin,token,pair,
                                        geographic=suffix==".kmz")
     def write(q):
+        from .rsd_crs import is_rsd
+        if suffix==".kmz" and horizon_id is None and is_rsd(p):
+            return _rsd_kmz(q,p,catalog,rows,info,token)
         count=0
         if suffix==".txt":
             with q.open("w",encoding="utf8",newline="") as f:

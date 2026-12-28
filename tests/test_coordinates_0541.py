@@ -33,13 +33,26 @@ def select(window,monkeypatch,substring):
     window.actions["coordinate_reference"].trigger()
 
 
+def test_named_coordinate_choices_do_not_request_codes(window, monkeypatch):
+    from echodzpro.ui.coordinate_settings import choose_named_crs, named_crs_options
+    options = named_crs_options('projected', include_unassigned=False)
+    assert ('WGS 84 / UTM zone 18S', 'EPSG:32718') in options
+    assert ('WGS 84 / UTM zone 19S', 'EPSG:32719') in options
+    def choose(parent, title, prompt, labels, initial, editable):
+        assert not editable and 'code' not in prompt.lower()
+        return 'WGS 84 / UTM zone 18S', True
+    monkeypatch.setattr(QInputDialog, 'getItem', choose)
+    code, ok = choose_named_crs(window, 'Coordinate system', 'Select by name:', kind='projected')
+    assert ok and code == 'EPSG:32718'
+
+
 def test_geographic(window,tmp_path,monkeypatch):
     path = make(tmp_path)
     window.attach_project(import_recording(path).project)
     p = window.plot.profile
     assert p.coordinates.crs is None and window.track_plot.tiles.enabled
     assert _crs(window,p)=="EPSG:4326"
-    select(window,monkeypatch,"EPSG:4674")
+    select(window,monkeypatch,"SIRGAS 2000")
     assert _crs(window,p)=="EPSG:4674"
     select(window,monkeypatch,"Unknown")
     assert not window.track_plot.tiles.enabled
@@ -94,7 +107,7 @@ def test_utm(window,tmp_path,monkeypatch,qtbot):
     window.open_rsd()
     p = window.plot.profile
     assert p.coordinates.crs is None and not window.track_plot.tiles.enabled
-    select(window,monkeypatch,"EPSG:32718")
+    select(window,monkeypatch,"WGS 84 / UTM zone 18S")
     assert window.track_plot.tiles.enabled and _crs(window,p)=="EPSG:32718"
     large = LargeMap(window)
     qtbot.addWidget(large)

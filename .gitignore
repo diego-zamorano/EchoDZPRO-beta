@@ -1,7 +1,11 @@
 /.build-env/
 /build/
 /dist/
-/EchoDZPRO.spec
 /.venv/
 __pycache__/
 .pytest_cache/
+*.log
+/diagnostics/opengl_complex_ab_06074/
+/diagnostics/opengl_thread_ab_06073/
+/diagnostics/opengl_thread_ab_guarded_06073/
+/diagnostics/*.png

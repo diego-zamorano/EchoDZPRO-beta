@@ -38,7 +38,7 @@ def test_live_info(qtbot):
     fields[0].setValue(400)
     qtbot.waitUntil(lambda:w.data is None)
     for op in CHOICES:
-        w.choice.setCurrentText(str(op))
+        w.choice.setCurrentIndex(w.choice.findData(str(op)))
         assert w.data is not None,op
     w.difference.click()
     assert w.panels[1].titleLabel.text=="Output − input"
@@ -47,13 +47,46 @@ def test_live_info(qtbot):
 
 
 def test_info_button(qtbot,monkeypatch):
-    from PySide6.QtWidgets import QDialog,QPushButton
+    from PySide6.QtWidgets import QDialog,QDialogButtonBox,QPushButton
     from echodzpro.ui import qt_filter_info,qt_filter_form
     invoked=[]
     monkeypatch.setattr(qt_filter_info,"show_info",lambda *args:invoked.append(args[1:]))
     def open_and_cancel(dialog):
-        dialog.findChild(QPushButton,"filterInfo").click()
+        dialog.show()
+        qtbot.waitExposed(dialog)
+        info = dialog.findChild(QPushButton, "filterInfo")
+        buttons = dialog.findChild(QDialogButtonBox)
+        apply = buttons.button(QDialogButtonBox.Apply)
+        close = buttons.button(QDialogButtonBox.Close)
+        assert not info.icon().isNull()
+        assert info.geometry().right() < buttons.geometry().left()
+        assert info.geometry().center().y() in range(buttons.geometry().top(), buttons.geometry().bottom() + 1)
+        assert apply.isDefault()
+        assert "#e1f2e5" in apply.styleSheet() and "#f9e6e6" in close.styleSheet()
+        info.click()
+        close.click()
         return 0
     monkeypatch.setattr(QDialog,"exec",open_and_cancel)
     result=qt_filter_form.parameters(None,Op.DEWOW,[("Trend window (ms)",10.,0.,100.)],example_rate=8000.)
     assert result is None and invoked==[(Op.DEWOW,(10.,),8000.)]
+
+
+def test_gpr_kirchhoff_antenna_diagram(qtbot):
+    from PySide6.QtWidgets import QDoubleSpinBox
+    from echodzpro.ui.qt_filter_info import FilterInfo
+    dialog = FilterInfo(op=Op.GPR_KIRCHHOFF)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    diagram = dialog.antenna_diagram
+    dialog.scroll.ensureWidgetVisible(diagram)
+    qtbot.wait(50)
+    before = diagram.grab().toImage()
+    fields = dialog.scroll.widget().findChildren(QDoubleSpinBox)
+    next(field for field in fields if field.accessibleName() == 'Antenna separation (m)').setValue(1.)
+    qtbot.wait(200)
+    assert diagram.read[2]() == 1.
+    assert diagram.grab().toImage() != before
+    dialog.choice.setCurrentIndex(dialog.choice.findData(str(Op.FFT_BP)))
+    dialog.choice.setCurrentIndex(dialog.choice.findData(str(Op.GPR_KIRCHHOFF)))
+    assert not dialog.antenna_diagram.grab().isNull()

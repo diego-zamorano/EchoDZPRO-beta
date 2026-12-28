@@ -54,6 +54,29 @@ def test_invalid_second_file(tmp_path):
     a,b=files(tmp_path);b.write_bytes(b"broken")
     with pytest.raises(Exception):import_many([a,b])
 
+def test_multiple_import_worker_uses_temporary_disk(tmp_path, monkeypatch):
+    from echodzpro.ui.qt_import import ImportWorker
+    import tempfile
+    a, b = files(tmp_path)
+    monkeypatch.delenv("ECHODZPRO_CACHE_DIRECTORY", raising=False)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    before = {p: p.read_bytes() for p in (a, b)}
+    worker = ImportWorker([a, b], operation="many")
+    worker.run()
+    assert worker.error is None
+    assert len(worker.result.project.entries) == 3
+    assert all(e.profile._amplitudes.resident_bytes == 0 for e in worker.result.project.entries)
+    assert all(p.read_bytes() == before[p] for p in (a, b))
+
+def test_rsd_disk_budget_rejected_before_decode(tmp_path, monkeypatch):
+    from collections import namedtuple
+    import echodzpro.readers.traditional as reader
+    a, _ = files(tmp_path)
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(reader.shutil, "disk_usage", lambda _: usage(1024, 1024, 0))
+    with pytest.raises(BudgetExceeded, match="Insufficient free disk space"):
+        reader.import_rsd(a, cache_directory=tmp_path)
+
 def test_map_viewport_and_missing(tmp_path):
     a,b=files(tmp_path)
     es=import_many([a,b]).project.entries

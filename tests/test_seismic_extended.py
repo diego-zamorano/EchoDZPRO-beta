@@ -78,6 +78,65 @@ def test_project_rejects_late_reflex_companion_change(tmp_path):
     assert target.read_bytes() == before
     assert not list(tmp_path.glob(".echo-*.tmp"))
 
+
+@pytest.mark.parametrize("link_kind", ["symbolic", "hard"])
+def test_project_rejects_reflex_companion_as_destination(tmp_path, link_kind):
+    source, header = reflex(tmp_path)
+    target = tmp_path / "different.echo"
+    if link_kind == "symbolic":
+        header.rename(target)
+        try:
+            header.symlink_to(target)
+        except OSError:
+            pytest.skip("Symlink creation unavailable")
+    else:
+        target.hardlink_to(header)
+    project = import_recording(source).project
+    before = header.read_bytes()
+
+    with pytest.raises(ProjectError, match="overwrite.*companion"):
+        save_project(project, target)
+
+    assert header.read_bytes() == target.read_bytes() == before
+    assert header.samefile(target)
+    assert not list(tmp_path.glob(".echo-*.tmp"))
+
+
+def test_project_revalidates_reflex_companion_after_last_profile(tmp_path):
+    first_dir, second_dir = tmp_path / "first", tmp_path / "second"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    source, header = reflex(first_dir)
+    second, _ = reflex(second_dir, processed=True)
+    project = import_many([source, second], mixed=True).project
+    target = save_project(project, tmp_path / "saved.echo")
+    assert len(reopen_rsd(target, mixed=True).project.entries) == 2
+    before = header.read_bytes()
+
+    def progress(stage, done, total):
+        if stage.startswith(second.name):
+            header.write_bytes(before[:-1] + bytes([before[-1] ^ 1]))
+
+    with pytest.raises(ProjectError, match="SHA-256"):
+        reopen_rsd(target, mixed=True, progress=progress)
+
+
+def test_project_round_trip_through_linked_destination_directory(tmp_path):
+    source, _ = reflex(tmp_path)
+    real_dir = tmp_path / "nested" / "real"
+    real_dir.mkdir(parents=True)
+    alias_dir = tmp_path / "alias"
+    try:
+        alias_dir.symlink_to(real_dir, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlink creation unavailable")
+
+    project = import_recording(source).project
+    target = alias_dir / "saved.echo"
+    save_project(project, target)
+    restored = reopen_rsd(target, mixed=True).project
+    assert restored.entries[0].path == source.resolve()
+
 @pytest.mark.parametrize("endian,code,values",[
     (">",1,[0x41100000,0xc1200000,0x40800000,0]),
     ("<",5,[1.,-2.,.5,0.]),(">",2,[1,-2,3,0]),("<",3,[1,-2,3,0])])

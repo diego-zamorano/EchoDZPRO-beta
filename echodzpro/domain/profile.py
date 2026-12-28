@@ -81,6 +81,9 @@ class PingDepth:
 class Profile:
     ping_depth: "PingDepth | None"
     trace_headers: "bytes | None"
+    trace_header_sources: "tuple[str, ...] | None"
+    segy_delays_ms: "tuple[int, ...] | None"
+    segy_native_samples: "int | None"
     companion_sha256: "str | None"
     navigation_sha256: "str | None"
     source: SourceIdentity
@@ -96,7 +99,8 @@ class Profile:
 
     def __init__(self, *, source, modality, amplitudes, record_ids, amplitude_unit,
                  sample_axes=(), trace_axes=(), coordinates=None, valid_mask=None, ping_depth=None,
-                 trace_headers=None, companion_sha256=None, navigation_sha256=None):
+                 trace_headers=None, companion_sha256=None, navigation_sha256=None, trace_header_sources=None,
+                 segy_delays_ms=None, segy_native_samples=None):
         if not isinstance(source, SourceIdentity):
             raise TypeError("Profile requires SourceIdentity.")
         modality = Modality(modality)
@@ -105,25 +109,49 @@ class Profile:
         if len(raw.shape) != 2 or raw.values.dtype.kind not in "iuf":
             raise ValueError("Expected a two-dimensional numeric sample grid.")
         ns, nt = raw.shape
+        if (segy_delays_ms is None) != (segy_native_samples is None):
+            raise ValueError("SEG-Y delays and native sample count must be supplied together.")
+        if segy_delays_ms is not None:
+            if modality is not Modality.SEISMICS or source.stream != "segy:section":
+                raise ValueError("SEG-Y delays require a seismic SEG-Y profile.")
+            if type(segy_native_samples) is not int or not 1 <= segy_native_samples <= ns:
+                raise ValueError("Invalid SEG-Y native sample count.")
+            if np.ma.isMaskedArray(segy_delays_ms):
+                raise ValueError("Masked SEG-Y delays are not permitted.")
+            vals=np.asarray(segy_delays_ms)
+            if vals.shape != (nt,) or vals.dtype.kind not in 'iu' or np.any(vals < -32768) or np.any(vals > 32767):
+                raise ValueError("Provide one signed 16-bit integer SEG-Y delay per trace.")
+            segy_delays_ms=tuple(int(v) for v in vals)
         if trace_headers is not None:
             if (modality != Modality.AIRBORNE or not isinstance(trace_headers, bytes)
-                    or len(trace_headers) != 154*nt or not isinstance(companion_sha256,str)
-                    or not re.fullmatch(r"[0-9a-f]{64}",companion_sha256)):
+                    or len(trace_headers) != 154*nt):
                 raise ValueError("Invalid ReflexW radar trace headers or companion identity.")
+            if trace_header_sources is None:
+                if not isinstance(companion_sha256,str) or not re.fullmatch(r"[0-9a-f]{64}",companion_sha256):
+                    raise ValueError("Invalid ReflexW companion identity.")
+            else:
+                trace_header_sources=tuple(trace_header_sources)
+                if companion_sha256 is not None or len(trace_header_sources)!=nt or any(
+                        not isinstance(v,str) or not re.fullmatch(r"[0-9a-f]{64}",v) for v in trace_header_sources):
+                    raise ValueError("Invalid per-trace ReflexW companion identities.")
         elif companion_sha256 is not None:
             raise ValueError("Companion identity requires trace headers.")
+        elif trace_header_sources is not None:
+            raise ValueError("Per-trace companion identities require trace headers.")
         if navigation_sha256 is not None:
-            if (modality is not Modality.AIRBORNE or source.stream not in AIRBORNE_BIN_STREAMS
+            if (modality is not Modality.AIRBORNE
+                    or source.stream not in (*AIRBORNE_BIN_STREAMS, "air:segy")
                     or trace_headers is not None
                     or not isinstance(navigation_sha256, str)
                     or not re.fullmatch(r"[0-9a-f]{64}", navigation_sha256)):
                 raise ValueError("Invalid airborne navigation identity.")
             if (not isinstance(coordinates, NativeCoordinates) or coordinates.z is None
                     or (coordinates.x_unit, coordinates.y_unit, coordinates.z_unit) != ("m", "m", "m")
-                    or coordinates.crs is not None or coordinates.vertical_reference is not None
+                    or (source.stream in AIRBORNE_BIN_STREAMS
+                        and (coordinates.crs is not None or coordinates.vertical_reference is not None))
                     or not all(np.isfinite(axis).all()
                                for axis in (coordinates.x, coordinates.y, coordinates.z))):
-                raise ValueError("Airborne navigation requires finite XYZ in metres with unassigned references.")
+                raise ValueError("Airborne navigation requires finite XYZ in metres and native BIN navigation must have unassigned references.")
         if ns == 0 or nt == 0:
             raise ValueError("Profile requires at least one sample and one trace.")
         if np.ma.isMaskedArray(record_ids):
@@ -159,6 +187,19 @@ class Profile:
                             raise ValueError("Nonfinite amplitudes cannot be marked valid.")
         sample_axes = checked_axes(sample_axes, ns, _SAMPLE_KINDS, sample=True)
         trace_axes = checked_axes(trace_axes, nt, _TRACE_KINDS)
+        if segy_delays_ms is not None:
+            axes=[a for a in sample_axes if a.kind is AxisKind.TWO_WAY_TIME and a.unit == 'ms']
+            if len(axes)!=1 or ns<2:
+                raise ValueError("SEG-Y delays require a uniform millisecond time axis.")
+            times=axes[0].values.astype(float);dt=times[1]-times[0]
+            if not np.isfinite(times).all() or dt<=0 or not np.allclose(np.diff(times),dt,rtol=1e-8,atol=1e-10):
+                raise ValueError("SEG-Y delay axis must be uniform and increasing.")
+            for j,delay in enumerate(segy_delays_ms):
+                pos=(delay-times[0])/dt;k=round(pos)
+                if abs(pos-k)>1e-6 or k<0 or k+segy_native_samples>ns:
+                    raise ValueError("SEG-Y delay does not align with the time grid.")
+                if valid[:k,j].any() or valid[k+segy_native_samples:,j].any():
+                    raise ValueError("Samples outside the native SEG-Y trace must be invalid.")
         if coordinates is not None and (not isinstance(coordinates, NativeCoordinates) or coordinates.x.shape != (nt,)):
             raise ValueError("Native coordinates must match the trace count.")
         if ping_depth is not None:
@@ -167,7 +208,7 @@ class Profile:
             for j,n in enumerate(ping_depth.counts):
                 if valid[int(n):,j].any(): raise ValueError("Padding must be invalid.")
         mask = valid_mask if isinstance(valid_mask, FrozenArray) else FrozenArray(valid, ndim=2, kinds="b")
-        for name, value in (("trace_headers",trace_headers), ("companion_sha256",companion_sha256), ("navigation_sha256",navigation_sha256), ("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", mask), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
+        for name, value in (("segy_delays_ms",segy_delays_ms), ("segy_native_samples",segy_native_samples), ("trace_headers",trace_headers), ("trace_header_sources",trace_header_sources), ("companion_sha256",companion_sha256), ("navigation_sha256",navigation_sha256), ("ping_depth", ping_depth), ("source", source), ("modality", modality), ("amplitude_unit", amplitude_unit), ("sample_axes", sample_axes), ("trace_axes", trace_axes), ("coordinates", coordinates), ("_amplitudes", raw), ("_valid", mask), ("_records", FrozenArray(ids, ndim=1, kinds="i")), ("_positions", MappingProxyType(positions))):
             object.__setattr__(self, name, value)
 
     def with_airborne_navigation(self, coordinates, sha256):
@@ -229,4 +270,7 @@ class Profile:
                        coordinates=None if self.coordinates is None else self.coordinates.take(positions),
                        valid_mask=self.valid_mask[:, positions], ping_depth=None if self.ping_depth is None else self.ping_depth.take(positions),
                        trace_headers=None if self.trace_headers is None else b"".join(self.trace_headers[i*154:(i+1)*154] for i in positions),
-                       companion_sha256=self.companion_sha256,navigation_sha256=self.navigation_sha256)
+                       companion_sha256=self.companion_sha256,navigation_sha256=self.navigation_sha256,
+                       trace_header_sources=None if self.trace_header_sources is None else tuple(self.trace_header_sources[i] for i in positions),
+                       segy_delays_ms=None if self.segy_delays_ms is None else tuple(self.segy_delays_ms[i] for i in positions),
+                       segy_native_samples=self.segy_native_samples)

@@ -16,10 +16,14 @@ def test_surface_import_and_toggle(tmp_path, qtbot, monkeypatch):
     w = MainWindow()
     qtbot.addWidget(w, before_close_func=lambda window: setattr(window, "_dirty", False))
     w.attach_project(project)
+    right = w.plot.getAxis("right")
+    assert "Ice equivalent" in right.labelText and "instrument time" in right.labelText
+    assert w.actions["gpr_display"].isEnabled()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(csv), ""))
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: (_ for _ in ()).throw(AssertionError(args)))
     w.load_airborne_surface()
     assert w.plot.airborne_surface_active
+    assert "surface-relative" in right.labelText
     assert project.entries[0].surface_csv_sha256 == hashlib.sha256(csv.read_bytes()).hexdigest()
     assert w._dirty
     w.actions["show_surface_relative"].trigger()
@@ -115,7 +119,7 @@ def test_annotations_hidden_and_protected_in_surface_mode(tmp_path, qtbot):
     assert w.plot.annotation_tool.items and all(item.isVisible() for item in w.plot.annotation_tool.items)
     w.actions["show_surface_relative"].trigger()
     assert all(not item.isVisible() for item in w.plot.annotation_tool.items)
-    assert all(not w.actions[key].isEnabled() for key in ("brush", "poi", "waypoint", "annotation_erase", "clear_annotations"))
+    assert all(not w.actions[key].isEnabled() for key in ("brush", "waypoint", "annotation_erase", "clear_annotations"))
     w.actions["show_surface_relative"].trigger()
     assert project.marks(entry.id, False) == (mark,)
     assert all(item.isVisible() for item in w.plot.annotation_tool.items)
@@ -138,7 +142,8 @@ def test_navigation_update_preserves_instrument_zoom_and_map_marks(tmp_path, qtb
     reference, digest = read_surface_csv(csv, project.entries[0].profile)
     entry = project.entries[0]
     project.set_surface_reference(entry.id, reference, csv_sha256=digest)
-    project.set_marks(entry.id, False, (Mark("poi", "#ff3030", ((1., 10.),), "mark"),))
+    mark = Mark("poi", "#ff3030", ((1., 10.),), "mark")
+    project.set_marks(entry.id, False, (mark,))
     w = MainWindow()
     qtbot.addWidget(w, before_close_func=lambda window: setattr(window, "_dirty", False))
     w.attach_project(project)
@@ -150,7 +155,10 @@ def test_navigation_update_preserves_instrument_zoom_and_map_marks(tmp_path, qtb
     project.attach_airborne_navigation(entry.id, nav)
     w.refresh()
     assert w.plot.airborne_surface_active
-    assert len(w.track_plot._mark_items) == 1
+    flag, name = w.track_plot._mark_items
+    assert flag.isVisible()
+    assert name.toPlainText() == mark.label
+    assert project.marks(entry.id, False) == (mark,)
     w.actions["show_surface_relative"].trigger()
     np.testing.assert_allclose(w.plot.getViewBox().viewRange(), native_range)
 

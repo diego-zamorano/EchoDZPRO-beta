@@ -15,12 +15,99 @@ def test_reference_all_operations():
         pytest.skip("Requires local reference052/all.mat")
     mat = loadmat(path)
     assert mat["y"].shape == (1024,7,15)
-    assert len(rf.PARAMS)==15
-    for k,op in enumerate(rf.PARAMS):
+    assert len(rf.LEGACY_OPERATIONS)==15
+    for k,op in enumerate(rf.LEGACY_OPERATIONS):
         recipe = Stack().add(op,rf.defaults(op,80e6,1024))
         output = recipe.evaluate(mat["a"],fs=80e6,records=mat["ids"].ravel())
         np.testing.assert_array_equal(output,mat["y"][:,:,k],err_msg=op)
 
+
+@pytest.mark.parametrize("radar_operation", rf.SHARED_FILTERS)
+def test_shared_radar_filters_match_seismic_calculation(radar_operation):
+    from echodzpro import filters1d
+    fields = rf.PARAMS[radar_operation]
+    fs = 80e6
+    original = np.random.default_rng(626).normal(size=(512, 5))
+    original[241:254, 1] = np.nan
+    original[:12, 4] = np.nan
+    values = rf.defaults(radar_operation, fs, len(original))
+    name, _ = rf.SHARED_FILTERS[radar_operation]
+    seismic_values = tuple(value * (1e6 if "(MHz)" in field else 1e-6 if "(ns)" in field else 1.)
+                           for value, field in zip(values, fields, strict=True))
+    expected = filters1d.apply(name, seismic_values, fs, original)
+    stack = Stack().add(radar_operation, values)
+    restored = Stack.load(stack.dump())
+    actual = restored.evaluate(original, fs=fs)
+    np.testing.assert_array_equal(actual, expected)
+    assert np.isnan(actual[np.isnan(original)]).all()
+    assert np.isfinite(actual).any()
+
+
+def test_shared_radar_gains_match_calibration_and_preserve_nodata():
+    from echodzpro import gains
+    fs = 80e6
+    data = np.linspace(-10, 20, 400).reshape(200, 2)
+    data[55, 1] = np.nan
+    result = rf.apply(rf.SHARED_AGC, (200, 20), fs, data)
+    np.testing.assert_array_equal(result, gains.apply("AGC-Gain", (.0002, 20), fs, data))
+    result = rf.apply(rf.SHARED_GAIN, (1.5, 120, 35), fs, data)
+    np.testing.assert_array_equal(result, gains.apply("Gain function", (1.5, .00012, 35), fs, data))
+    result = rf.apply(rf.SHARED_NORMALIZE, (18, 2), fs, data)
+    np.testing.assert_array_equal(result, gains.apply("Trace normalize", (18, 2), fs, data))
+    result = rf.apply(rf.SHARED_DISTANCE, (6, 32718), fs, data, distance=np.array([0., 400.]))
+    expected = gains.apply(gains.HORIZONTAL, (6,), fs, data, distance=np.array([0., 400.]))
+    np.testing.assert_array_equal(result, expected)
+    result = rf.apply(rf.ENERGY_DECAY, (8, 12), fs, data)
+    time_us = np.arange(len(data)) / 80.
+    expected = data.astype("f4") * (10. ** (np.minimum(8*time_us, 12) / 20.)).astype("f4")[:, None]
+    np.testing.assert_array_equal(result, expected)
+    with pytest.raises(ValueError, match="gain rate"):
+        rf.apply(rf.ENERGY_DECAY, (101, 20), fs, data)
+
+
+@pytest.mark.parametrize("operation", rf.SHARED_SPATIAL)
+def test_shared_radar_spatial_uses_shared_operator_without_crossing_gaps(operation):
+    from echodzpro import spatial
+
+    fs = 80e6
+    a = np.random.default_rng(14).normal(size=(32, 10))
+    a[:, 3] = np.nan
+    a[20, 7] = np.nan
+    records = [1, 2, 3, 4, 5, 6, 7, 8, 20, 21]
+    values = rf.defaults(operation, fs, len(a))
+    name = rf.SHARED_SPATIAL[operation]
+    shared = tuple(value * (1e-6 if "(ns)" in field else 1.)
+                   for value, field in zip(values, rf.PARAMS[operation], strict=True))
+    expected = a.copy()
+    for columns in (slice(0, 3), slice(4, 7), slice(8, 10)):
+        expected[:, columns] = spatial.apply(name, shared, fs, a[:, columns])
+    recipe = Stack().add(operation, values)
+    actual = Stack.load(recipe.dump()).evaluate(a, fs=fs, records=records)
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("mode", ["GPR", "Airborne radar"])
+def test_radar_distance_uses_calibrated_origin_in_blocks_and_rejects_gps_gap(mode):
+    from echodzpro.domain import Axis, Modality, NativeCoordinates, Profile, SourceIdentity
+
+    fs = 80e6
+    a = np.ones((32, 4), dtype="f4")
+    def profile(x):
+        return Profile(source=SourceIdentity("a" * 64, "radar:test"), modality=Modality(mode),
+                       amplitudes=a, record_ids=np.arange(1, 5), amplitude_unit="count",
+                       sample_axes=(Axis("two_way_time", np.arange(32) * 12.5, "ns"),),
+                       coordinates=NativeCoordinates(x, np.zeros(4), x_unit="m", y_unit="m"))
+
+    measured = profile([0., 15., 80., 100.])
+    stack = Stack().add(rf.SHARED_DISTANCE, (6., 32718.))
+    stack.validate_profile(measured)
+    expected = (10 ** (6. * np.asarray([0., 15., 80., 100.]) / 2000.)).astype("f4")
+    full = stack.evaluate(a, fs=fs, profile=measured)
+    np.testing.assert_array_equal(full[0], expected)
+    block = stack.evaluate(a[:, 2:], fs=fs, distance=stack.distance(measured)[2:])
+    np.testing.assert_array_equal(block, full[:, 2:])
+    with pytest.raises(ValueError, match="every trace"):
+        stack.validate_profile(profile([0., np.nan, 80., 100.]))
 
 def test_dc_dewow_even_and_missing():
     x = np.array([1.,2.,3.,4.,5.,np.nan,10.,20.])[:,None]
@@ -89,7 +176,7 @@ def test_cipreses_stack(qtbot,monkeypatch,tmp_path):
     np.testing.assert_array_equal(w.plot.image.lut[0],[255,255,255])
     np.testing.assert_array_equal(w.plot.image.lut[-1],[0,0,0])
     np.testing.assert_array_equal(w.plot.image.lut[127],[128,128,128])
-    assert len(panel.radar_actions)==15 and all(act.isVisible() for act in panel.radar_actions)
+    assert {act.data() for act in panel.radar_actions if act.isVisible()} == rf.PARAMS.keys() - rf.SUPERSEDED
     assert not any(act.isVisible() for act in panel.seismic_actions)
     with pytest.raises(ValueError):
         Stack().add(Operation.FFT_BP,(100,700,10)).validate_profile(profile)
@@ -106,7 +193,7 @@ def test_cipreses_stack(qtbot,monkeypatch,tmp_path):
         assert first.id==last.id and last.value==(212.5,)
         return 0
     monkeypatch.setattr(QDialog,"exec",adjust)
-    next(a for a in panel.radar_actions if a.text()==rf.DEWOW).trigger()
+    next(a for a in panel.radar_actions if a.data()==Operation.RADAR_SHARED_DEWOW).trigger()
     w.actions["undo"].trigger()
     assert panel.history().current.layers[0].value==(200,)
     panel.add(Operation.RADAR_BACKGROUND)
@@ -129,6 +216,7 @@ def test_cipreses_stack(qtbot,monkeypatch,tmp_path):
     for j,i in anchors:
         tool.select(g.x.origin + j*g.x.step, i*12.5)
     tool.accept()
+    qtbot.waitUntil(lambda: not tool.busy)
     assert tool.pending == radar_smart(profile,anchors,read_columns=lambda cols:expected[:,cols])
     assert sum(pick is not None for _,pick in tool.pending) > 2
     tool.accept()

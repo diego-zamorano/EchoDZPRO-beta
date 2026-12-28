@@ -21,6 +21,7 @@ from echodzpro.processing import Stack
 
 SCHEMA = 2
 SURFACE_SCHEMA = 7
+SCENE_SCHEMA = 8
 MAX_MANIFEST_BYTES = 64 * 1024**2
 
 
@@ -90,7 +91,11 @@ def fingerprint(p, *, include_attached_navigation=True):
         for a in (p.ping_depth.start,p.ping_depth.end,p.ping_depth.counts,p.ping_depth.bottom): arr(a)
     if p.trace_headers is not None:
         put(["reflex-radar-headers-v1",p.companion_sha256])
+        if p.trace_header_sources is not None:
+            put(["reflex-radar-header-sources-v1",p.trace_header_sources])
         h.update(p.trace_headers)
+    if p.segy_delays_ms is not None:
+        put(["segy-trace-delays-v1",p.segy_native_samples,p.segy_delays_ms])
     if include_attached_navigation and has_attached_navigation:
         put(["airborne-navigation-v1",p.navigation_sha256])
     return h.hexdigest()
@@ -168,6 +173,11 @@ def verify_source(path, digest, checked, token=None):
     return p
 
 
+def protect_project_destination(destination, source, description):
+    if destination == source.resolve() or (destination.exists() and destination.samefile(source)):
+        raise ProjectError(f"Project cannot overwrite {description}.")
+
+
 def dump_surface_reference(entry):
     reference = entry.surface_reference
     source = entry.profile.source
@@ -215,6 +225,7 @@ def save_project(project, path, *, token=None, progress=None):
     path = Path(path).absolute()
     if path.suffix.lower() != ".echo":
         raise ProjectError("Project file must use .echo extension.")
+    path = path.parent.resolve() / path.name
     if path.is_symlink():
         raise ProjectError("Project destination must not be a symbolic link.")
     from echodzpro.readers.seismic_extended import (
@@ -233,21 +244,22 @@ def save_project(project, path, *, token=None, progress=None):
         if p not in source_stamps:
             source_stamps[p] = stamp(p.stat())
         p = verify_source(p, e.profile.source.sha256, checked, token)
+        protect_project_destination(path, p, "an original recording")
         stream = e.profile.source.stream
         seismic_reflex = stream in STREAMS and stream.startswith("reflex:")
-        if e.profile.companion_sha256 is not None or seismic_reflex:
+        external_header = e.profile.companion_sha256 is not None and stream != "air:segy"
+        if external_header or seismic_reflex:
             header = reflex_header(p)
             if header is None:
                 raise ProjectError("ReflexW companion header is missing.")
+            protect_project_destination(path, header, "a ReflexW companion header")
             if header not in source_stamps:
                 source_stamps[header] = stamp(header.stat())
-        if e.profile.companion_sha256 is not None:
+        if external_header:
             from echodzpro.readers.radar_reflex import radar_info
             if radar_info(p)["header_sha256"] != e.profile.companion_sha256:
                 raise ProjectError("ReflexW radar companion header changed since import.")
             companions[p] = (header, e.profile.companion_sha256)
-        if path.resolve() == p or (path.exists() and path.samefile(p)):
-            raise ProjectError("Project cannot overwrite an original recording.")
         try:
             locator = os.path.relpath(p, path.parent)
             locator = Path(locator).as_posix()
@@ -294,14 +306,23 @@ def save_project(project, path, *, token=None, progress=None):
     if project._air_references:manifest["schema"]=6
     if any("surface_reference" in row for row in rows):
         manifest["schema"] = SURFACE_SCHEMA
+    scene=getattr(project,'_scene3d_state',None)
+    if scene is not None:
+        from echodzpro.scene3d.project_scene import validate
+        manifest['scene3d']=validate(scene)
+        manifest['schema']=SCENE_SCHEMA
     if progress:
         progress("Writing project...", len(entries), len(entries) + 1)
         token.check()
-    payload = encode(manifest)
-    if len(payload) > MAX_MANIFEST_BYTES:
-        raise ProjectError("Project manifest exceeds byte limit.")
-    tmp = None
+    tmp = None;resource=None;committed=False
     try:
+        if 'scene3d' in manifest and 'terrain' in manifest['scene3d']:
+            from echodzpro.scene3d.project_scene_resource import materialize
+            resource=materialize(manifest['scene3d'],project,path,token)
+            manifest['scene3d']=resource.state
+        payload = encode(manifest)
+        if len(payload) > MAX_MANIFEST_BYTES:
+            raise ProjectError("Project manifest exceeds byte limit.")
         with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=".echo-", suffix=".tmp", delete=False) as f:
             tmp = Path(f.name)
             f.write(payload); f.flush(); os.fsync(f.fileno())
@@ -310,10 +331,12 @@ def save_project(project, path, *, token=None, progress=None):
         try:
             for source, digest in checked.items():
                 verify_source(source, digest, rechecked, token)
+                protect_project_destination(path, source, "an original recording")
             for source, (header, digest) in companions.items():
                 if reflex_header(source) != header:
                     raise ProjectError("ReflexW companion header changed during save: " + str(header))
                 verify_source(header, digest, rechecked, token)
+                protect_project_destination(path, header, "a ReflexW companion header")
             for source, initial_stamp in source_stamps.items():
                 if stamp(source.stat()) != initial_stamp:
                     raise ProjectError("Source changed during save: " + str(source))
@@ -322,19 +345,28 @@ def save_project(project, path, *, token=None, progress=None):
         except (OSError, ReaderError) as exc:
             raise ProjectError("Cannot revalidate project sources: " + str(exc)) from exc
         token.check()
+        if path.is_symlink():
+            raise ProjectError("Project destination must not be a symbolic link.")
+        if resource is not None:
+            from echodzpro.scene3d.project_scene_resource import resolve
+            resolve(resource.state['terrain'],path.parent,token=token)
         os.replace(tmp, path)
+        committed=True
+        if resource is not None:
+            project._scene3d_state=resource.state;project._scene3d_base=path.parent;project._scene3d_staging_root=None
     finally:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
+        if resource is not None and not committed:resource.rollback()
     return path
 
 
-def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=64*1024**2, token=None,reserve_cut=None,cache_directory=None):
+def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=None, token=None,reserve_cut=None,cache_directory=None):
     """Reopen using a trusted application-supplied loader(path, source, modality).
     Relocations maps SHA-256 to explicit replacement paths. No dynamic imports.
     The full project is returned only after all profiles have been verified.
     """
-    from echodzpro.readers.seismic_extended import STREAMS
+    from echodzpro.readers.seismic_extended import STREAMS, reflex_header
     token = token or CancellationToken()
     token.check()
     path = Path(path).resolve(strict=True)
@@ -347,10 +379,11 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
                          parse_constant=lambda x: (_ for _ in ()).throw(ProjectError("Nonfinite JSON value.")))
         schema = obj.get("schema") if isinstance(obj, dict) else None
         fields(obj, "format", "schema", "active", "profiles",
-               *(("annotations",) if schema in (4,5,6,SURFACE_SCHEMA) and "annotations" in obj else ()),
+               *(("annotations",) if schema in (4,5,6,SURFACE_SCHEMA,SCENE_SCHEMA) and "annotations" in obj else ()),
                *(("rsd_crs", "rsd_crs_origin")
-                 if schema == 3 or (schema in (4,5,6,SURFACE_SCHEMA) and "rsd_crs" in obj) else ()))
-        if obj["format"] != "EchoDZPRO" or type(schema) is not int or schema not in (1, SCHEMA, 3, 4, 5, 6, SURFACE_SCHEMA):
+                 if schema == 3 or (schema in (4,5,6,SURFACE_SCHEMA,SCENE_SCHEMA) and "rsd_crs" in obj) else ()),
+               *(("scene3d",) if schema == SCENE_SCHEMA else ()))
+        if obj["format"] != "EchoDZPRO" or type(schema) is not int or schema not in (1, SCHEMA, 3, 4, 5, 6, SURFACE_SCHEMA, SCENE_SCHEMA):
             raise ProjectError("Unsupported project schema.")
         if not isinstance(obj["profiles"], list) or not obj["profiles"]:
             raise ProjectError("Empty project.")
@@ -362,11 +395,11 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
             names=("id","path","relative","sha256","stream","modality","fingerprint","catalog")
             fields(row, *names,
                    *(("processing",) if schema >= 2 else ()),
-                   *(("dat_metadata",) if schema in (4,5,6,SURFACE_SCHEMA) and row.get("stream") in
+                   *(("dat_metadata",) if schema in (4,5,6,SURFACE_SCHEMA,SCENE_SCHEMA) and row.get("stream") in
                      ("bubbles:dat","gpr:txt","air:ad1","air:ad2",*STREAMS) else ()),
-                   *(("cut",) if schema in (5,6,SURFACE_SCHEMA) and "cut" in row else ()),
-                   *(("air_reference",) if schema in (6,SURFACE_SCHEMA) and "air_reference" in row else ()),
-                   *(("surface_reference",) if schema == SURFACE_SCHEMA and "surface_reference" in row else ()))
+                   *(("cut",) if schema in (5,6,SURFACE_SCHEMA,SCENE_SCHEMA) and "cut" in row else ()),
+                   *(("air_reference",) if schema in (6,SURFACE_SCHEMA,SCENE_SCHEMA) and "air_reference" in row else ()),
+                   *(("surface_reference",) if schema in (SURFACE_SCHEMA,SCENE_SCHEMA) and "surface_reference" in row else ()))
             id = text(row["id"], "Profile ID")
             if id in ids:
                 raise ProjectError("Duplicate profile ID.")
@@ -412,9 +445,31 @@ def load_project(path, loader, *, relocations=None, max_commands=100, max_bytes=
         checked = {}
         for e in entries:
             verify_source(e.path, e.profile.source.sha256, checked, token)
+        for e in entries:
+            profile = e.profile
+            digest = profile.companion_sha256
+            stream = profile.source.stream
+            if stream == "air:segy":
+                # The radar SEG-Y reader verifies its embedded trace headers.
+                continue
+            if stream in STREAMS and stream.startswith("reflex:"):
+                digest = profile.sample_axes[0].reference.partition("companion SHA256=")[2]
+            if digest is not None:
+                token.check()
+                header = reflex_header(e.path)
+                if header is None:
+                    raise ProjectError("ReflexW companion header is missing.")
+                verify_source(header, digest, checked, token)
         token.check()
         settings = dict(rsd_crs=obj["rsd_crs"],rsd_crs_origin=obj["rsd_crs_origin"]) if "rsd_crs" in obj else {}
         project=Project(entries, obj["active"], max_commands=max_commands, max_bytes=max_bytes, **settings)
+        if schema == SCENE_SCHEMA:
+            from echodzpro.scene3d.project_scene import validate
+            project._scene3d_state=validate(obj['scene3d'])
+            if 'terrain' in project._scene3d_state:
+                from echodzpro.scene3d.project_scene_resource import resolve
+                resolve(project._scene3d_state['terrain'],path.parent,token=token)
+            project._scene3d_base=path.parent
         for row in obj["profiles"]:
             if "air_reference" in row:
                 from echodzpro.airborne_geometry import AirReference

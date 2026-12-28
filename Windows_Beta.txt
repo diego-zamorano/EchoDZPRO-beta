@@ -1,23 +1,27 @@
-EchoDZPRO 0.59.1 - Windows x64 - 2D ground and airborne radar preview
+EchoDZPRO 0.60.43 3D prototype - Windows x64 - 2D ground and airborne radar preview
 
 Extract the complete ZIP to a writable local folder. Keep _internal beside
-EchoDZPRO.exe. Open EchoDZPRO.exe to start. No separate Python installation
+EchoDZPRO_v0.64.exe. Open EchoDZPRO_v0.64.exe to start. No separate Python installation
 or MATLAB Runtime is required by the package.
+_internal\EchoDZPRO-CLI.exe provides command-line diagnostics and is used by the
+verification script; normal operation uses EchoDZPRO_v0.64.exe without a console.
 
 Clean Windows acceptance
 1. Use a separate Windows x64 installation without Python, Qt or MATLAB.
-2. Extract the ZIP. Run Verify_Windows.bat. The test opens a demonstration
+2. Extract the ZIP. Run Herramientas\Verify_Windows.bat. The test opens a demonstration
    window and closes it automatically. Keep the report indicated on screen.
-3. Open EchoDZPRO.exe normally. Use File > Open File to open an RSD and a
+3. Open EchoDZPRO_v0.64.exe normally. Use File > Open File to open an RSD and a
    seismic recording. Switch channels, zoom, save and reopen a test project.
 4. Record the Windows version, test results and any error message.
    A PASS from the script covers the automated checks only.
 
-For scientific limits see _internal/docs/auditoria_v0_47.md.
+For RC3 project fixes and validation status see
+_internal/docs/auditoria_v0_59.md. For other scientific limits see
+_internal/docs/auditoria_v0_47.md.
 The SideVu display uses the historical 16-bit interpretation. Check trace
 direction before assigning a CSV to a ReflexW recording.
 
-Third-party notices are in THIRD_PARTY_NOTICES.txt and licenses.
+Third-party notices are in Documentacion\THIRD_PARTY_NOTICES.txt and _internal\licenses.
 Qt for Python 6.8.3 uses separate shared libraries under _internal.
 Qt and PySide source archives are available from
 https://download.qt.io/archive/qt/6.8/6.8.3/

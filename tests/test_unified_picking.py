@@ -122,7 +122,7 @@ def test_reflector_dickson_matlab_reference():
     from pathlib import Path
     from scipy.io import loadmat
     from echodzpro.readers.bubbles_txt import read_bubbles_txt
-    from echodzpro.picking.unified import reflector_segment
+    from echodzpro.picking.reflector import track
 
     folder=os.environ.get("ECHODZPRO_SMART_REFERENCE")
     if not folder or not os.environ.get("ECHODZPRO_TEST_TXT"):
@@ -131,12 +131,58 @@ def test_reflector_dickson_matlab_reference():
     expected=loadmat(Path(folder)/"output.mat")
     p=read_bubbles_txt(os.environ["ECHODZPRO_TEST_TXT"]).profile
     np.testing.assert_array_equal(p.amplitudes[:,300:601],source["a"])
-    config=SeismicDetection(polarity="Reflector",contrast=.30,corridor_ms=5)
-    anchors=[(300,746),(450,897),(600,907)]
-    out=reflector_segment(p,anchors,config)
-    np.testing.assert_allclose([v.value for _,v in out],expected["v"][0],rtol=0,atol=1e-9)
-    inferred=[v.provenance==Provenance.INTERPOLATED for _,v in out]
+    # The first pass still follows the MATLAB reference. Production follows
+    # it with a separate, anchor-phase alignment stage.
+    values, inferred = track(p.amplitudes[:,300:601], .125, np.array([0,150,300]),
+                             np.array([746,897,907]) * .125)
+    np.testing.assert_allclose(values,expected["v"][0],rtol=0,atol=1e-9)
     np.testing.assert_array_equal(inferred,expected["weak"][0])
+
+
+def test_reflector_alignment_recovers_anchor_phase():
+    from echodzpro.picking.reflector import align_waveform
+
+    dt = .125
+    columns = np.arange(201)
+    truth = 20. + 2. * np.sin(columns * np.pi / 200.)
+    relative = np.arange(400)[:, None] * dt - truth
+    samples = np.exp(-(relative / 1.7)**2) * np.cos(2.1 * relative)
+    anchors = np.array([0, 200])
+    times = truth[anchors]
+    coarse = truth + 2.4 * np.tanh(columns / 12.) * np.tanh((200 - columns) / 12.)
+    weak = (columns >= 85) & (columns <= 115)
+    samples[:, weak] = np.nan
+    refined = align_waveform(samples, dt, anchors, times, coarse, weak, 5., 21)
+    np.testing.assert_array_equal(refined[anchors], times)
+    assert np.max(abs(refined[40:65] - truth[40:65])) < .25
+    assert refined[100] == coarse[100]
+    assert np.max(abs(np.diff(refined[:85], n=2))) < .3
+    assert np.max(abs(np.diff(refined[116:], n=2))) < .3
+
+
+def test_reflector_manual_dickson_reference():
+    import os
+    from echodzpro.picking.unified import reflector_segment
+    from echodzpro.processing import Stack
+    from echodzpro.readers.bubbles_txt import read_bubbles_txt
+
+    data = os.environ.get("ECHODZPRO_SMART_MANUAL_TXT")
+    picking = os.environ.get("ECHODZPRO_SMART_MANUAL_EPICK")
+    if not data or not picking:
+        pytest.skip("Requires Dickson acquisition and its manual .epick")
+    p = read_bubbles_txt(data).profile
+    expected = load_picking(p,picking).project(1)[0][:2001]
+    ids = [0, 1000, 2000]
+    anchors = [(j, round(expected[j] / .125)) for j in ids]
+    stack = Stack().add("FFT Band-pass", (100,700,20))
+    config = SeismicDetection(polarity="Reflector", contrast=.30, corridor_ms=5.)
+    segment = reflector_segment(p,anchors,config,stack)
+    values = np.array([pick.value for _, pick in segment])
+    np.testing.assert_array_equal(values[ids], [i * .125 for _, i in anchors])
+    assert [key for key, _ in segment] == [p.key_at(j) for j in range(2001)]
+    error = abs(values - expected)
+    assert np.median(error) <= .3
+    assert np.quantile(error,.90) <= 1.5
 
 
 def test_manual_linear_last_anchor_wins():

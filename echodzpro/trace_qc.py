@@ -39,8 +39,12 @@ class Selection:
         data[:,np.isin(records,self.records)] = np.nan
 
     @classmethod
-    def select(cls,p,method,threshold,example=None):
+    def select(cls,p,method,threshold,example=None,*,check=None,trace_range=None):
         sample_rate(p)
+        if trace_range is not None:
+            from .trace_range import TraceRange
+            if not isinstance(trace_range,TraceRange):raise ValueError('Invalid trace range.')
+            trace_range.validate_profile(p)
         if method not in QC or not math.isfinite(threshold) or threshold < 0:
             raise ValueError("Invalid QC parameters.")
         if method in ("Similar waveform","Exclude record"):
@@ -53,11 +57,17 @@ class Selection:
         if method=="Clipping" and threshold<=0:
             raise ValueError("Supply the positive clipping amplitude for this instrument.")
         chosen=[]
+        if check:
+            check()
         if method=="Exclude record":
+            if trace_range is not None and not trace_range.first-1<=example<trace_range.last:
+                raise ValueError('The chosen trace is outside the selected trace range.')
             chosen.append(int(p.record_ids[example]))
         else:
             block=max(1,500000//p.shape[0])
             for j in range(0,p.shape[1],block):
+                if check:
+                    check()
                 x=p.amplitudes[:,j:j+block].astype(float)
                 good=p.valid_mask[:,j:j+block] & np.isfinite(x)
                 if method=="Clipping":
@@ -76,6 +86,8 @@ class Selection:
                     n=good.sum(axis=0)
                     rms=np.sqrt(np.sum(np.where(good,x,0.)**2,axis=0)/np.maximum(n,1))
                     take=(n>0)&((rms<=threshold) if method=="Weak RMS" else (rms>=threshold))
+                if trace_range is not None:
+                    take &= trace_range.mask(p.record_ids[j:j+block],len(take))
                 chosen.extend(map(int,p.record_ids[j:j+block][take]))
         if not chosen:raise ValueError("No traces met the selected criterion.")
         return cls(p.source.sha256,p.source.stream,tuple(chosen),method,threshold,

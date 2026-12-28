@@ -12,7 +12,12 @@ def main(argv=None):
     parser.add_argument("--check", action="store_true", help="Validate inventory and traceability.")
     parser.add_argument("--reference", help="Optional original SonarDZPRO_v3_122.zip to verify.")
     parser.add_argument("--smoke-gui", action="store_true", help="Open, render and close the main Qt window automatically.")
+    parser.add_argument("--check-3d", action="store_true", help="Run an isolated synthetic Qt/VTK framebuffer diagnostic.")
+    parser.add_argument("--check-3d-export", action="store_true", help="Run an isolated synthetic 3D GeoTIFF export diagnostic.")
     parser.add_argument("--probe-gui", action="store_true", help="Use the original environment probe for regression.")
+    parser.add_argument("--scene3d-worker", help=argparse.SUPPRESS)
+    parser.add_argument("--scene3d-archive", help=argparse.SUPPRESS)
+    parser.add_argument("--scene3d-archive-server", help=argparse.SUPPRESS)
     parser.add_argument("--preflight", nargs="+", metavar="FILE", help="Inspect recording candidates without decoding or Qt.")
     parser.add_argument("--index-rsd", metavar="FILE", help="Validate and index an RSD file; print channel summary as JSON.")
     parser.add_argument("--decode-rsd", metavar="FILE", help="Decode RSD metadata and summarize channels as JSON.")
@@ -26,6 +31,32 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if sys.version_info[:3] != (3, 13, 5) or struct.calcsize("P") != 8:
         parser.exit(2, "Python 3.13.5 x64 is required.\n")
+    if args.check_3d_export:
+        if any(value for key,value in vars(args).items() if key != 'check_3d_export'):
+            parser.error('--check-3d-export cannot be combined with other commands')
+        import json
+        try:
+            from echodzpro.scene3d.surface_export_selftest import run_selftest
+            print(json.dumps(run_selftest(),ensure_ascii=True,allow_nan=False))
+        except Exception as exc:
+            parser.exit(1,f'3D export diagnostic failed: {exc}\n')
+        return 0
+    if args.check_3d:
+        if any(value for key,value in vars(args).items() if key != 'check_3d'):
+            parser.error('--check-3d cannot be combined with other commands')
+        import json
+        try:
+            from echodzpro.scene3d.selftest import run_selftest
+            print(json.dumps(run_selftest(),ensure_ascii=True,allow_nan=False))
+        except Exception as exc:
+            parser.exit(1,f'3D diagnostic failed: {exc}\n')
+        return 0
+    if args.scene3d_worker:
+        from echodzpro.scene3d.worker import run
+        return run(args.scene3d_worker)
+    if args.scene3d_archive:
+        from echodzpro.scene3d.archive_viewer import run_archive
+        return run_archive(args.scene3d_archive,args.scene3d_archive_server)
     if args.decode_air_reflex:
         if any(v for k,v in vars(args).items() if k!="decode_air_reflex"):
             parser.error("--decode-air-reflex cannot be combined with other commands")

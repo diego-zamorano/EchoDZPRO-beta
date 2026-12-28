@@ -27,6 +27,7 @@ class Frozen:
     width: float
     shape: str = "cosine"
     waiting: bool = False
+    fixed_time: float | None = None
 
     def __post_init__(self):
         if (not isinstance(self.source, str) or not isinstance(self.stream, str)
@@ -51,8 +52,16 @@ class Frozen:
                 raise ValueError("Invalid frozen trace or TWT.")
         if len(self.lookup) != len(self.rows) or not self.rows:
             raise ValueError("Missing or duplicate frozen records.")
-        if self.shape not in ("linear","cosine","exponential") or type(self.waiting) is not bool:
+        if self.shape not in ("direct","linear","cosine","exponential") or type(self.waiting) is not bool:
             raise ValueError("Invalid transition.")
+        if self.shape == "direct" and self.taper != 0:
+            raise ValueError("Direct mute cannot have a transition width.")
+        if self.fixed_time is not None:
+            if (type(self.fixed_time) not in (int,float) or not math.isfinite(self.fixed_time)
+                    or not self.t0-1e-7 <= self.fixed_time <= last+1e-7
+                    or self.ids != (1,) or self.waiting
+                    or any(len(row)!=2 or row[1]!=self.fixed_time for row in self.rows)):
+                raise ValueError("Invalid fixed-time mute.")
         if self.waiting and any(v is not None for r in self.rows for v in r[1:]):
             raise ValueError("Pending layer cannot hold picks.")
         if not self.waiting and not any(self.supported(r[1:]) for r in self.rows):
@@ -67,7 +76,9 @@ class Frozen:
         return MappingProxyType({row[0]:row[1:] for row in self.rows})
 
     def dump(self):
-        return {key:getattr(self,key) for key in self.__dataclass_fields__}
+        data={key:getattr(self,key) for key in self.__dataclass_fields__}
+        if self.fixed_time is None:data.pop("fixed_time")
+        return data
 
     @classmethod
     def capture(cls, catalog, ids, taper=0., width=0., *, shape="cosine", allow_empty=False):
@@ -79,6 +90,18 @@ class Frozen:
         return cls(p.source.sha256,p.source.stream,p.shape[0],float(axis(p)[0]),dt,
                    tuple(ids),rows,taper,width,shape,
                    allow_empty and not any(cls.supported(r[1:]) for r in rows))
+
+    @classmethod
+    def capture_fixed(cls, profile, time_ms, taper=0., *, shape="cosine"):
+        """Freeze one calibrated TWT boundary for all source trace IDs."""
+        if type(time_ms) not in (int,float) or not math.isfinite(time_ms):
+            raise ValueError("Fixed mute time must be finite.")
+        dt=1000/sample_rate(profile)
+        time_ms=float(time_ms)
+        return cls(profile.source.sha256,profile.source.stream,profile.shape[0],
+                   float(axis(profile)[0]),dt,(1,),
+                   tuple((int(record),time_ms) for record in profile.record_ids),
+                   taper,0.,shape,False,time_ms)
 
     def validate(self, profile):
         if (profile.source.sha256 != self.source or profile.source.stream != self.stream
@@ -100,16 +123,22 @@ class Frozen:
             if not self.supported(values):
                 continue
             d = t-values[0]
-            if op == TOP:
+            if op in (TOP, "Mute Above"):
                 w = np.clip((d+self.taper)/self.taper,0.,1.) if self.taper else (d>=0).astype(float)
                 if self.shape=="cosine":w=(1-np.cos(np.pi*w))/2
                 if self.shape=="exponential":w=np.expm1(4*w)/np.expm1(4.)
-                data[:,j] = data[:,j].astype(np.float32)*w.astype(np.float32)
+                if op == TOP:
+                    data[:,j] = data[:,j].astype(np.float32)*w.astype(np.float32)
+                else:
+                    data[:,j] *= w
                 continue
-            if op == "Mute Above":
-                w = ramp(d)
-            elif op == "Mute Below":
-                w = ramp(-d)
+            if op == "Mute Below":
+                if not self.taper:
+                    w = (d <= 1e-10).astype(float)
+                else:
+                    w = np.clip(1-d/self.taper,0.,1.)
+                    if self.shape == "cosine":w=(1-np.cos(np.pi*w))/2
+                    elif self.shape == "exponential":w=np.expm1(4*w)/np.expm1(4.)
             elif op == "Mute Between":
                 w = ramp(d)*ramp(values[1]-t)
             elif op == "Reflection Band":

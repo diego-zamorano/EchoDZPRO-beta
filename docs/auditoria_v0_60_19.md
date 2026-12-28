@@ -1,0 +1,11 @@
+# v0.60.19 — Radar aéreo relativo a la superficie en 3D
+
+Cuando un perfil de radar aéreo tiene una referencia de superficie explícita en el proyecto y está activada la vista `Surface-relative time` en 2D, la escena 3D utiliza esa misma referencia por traza. La posición vertical es −(t − ts) × v / 2, con tiempos en segundos y la velocidad de onda seleccionada en la aplicación. Se aplica a capas ORIGINAL y PROCESSED; los huecos de la referencia permanecen vacíos, incluso entre trazas omitidas por la reducción visual. La identidad de cada traza se comprueba y la procedencia de la referencia se conserva, incluyendo el hash del CSV cuando existe.
+
+La referencia y las muestras se expresan en el eje instrumental almacenado. Si el usuario eligió la hipótesis de añadir el delay ReflexW, el mismo desplazamiento por traza se aplicaría tanto a la muestra como a la referencia y se cancela en su diferencia. Se exige que los encabezados necesarios estén disponibles. No se determina el significado real del delay ni se afirma que represente una corrección topográfica.
+
+El resultado es distancia equivalente relativa a la superficie elegida, bajo una velocidad homogénea: no es una elevación, una corrección topográfica ni un datum. Puede contener tiempos negativos por encima de la referencia y se mantiene aislado del DEM y de capas sin referencia común. Si la referencia es incompatible o falta, la capa no se sustituye silenciosamente por la vista instrumental.
+
+El visor 3D sigue siendo experimental. La validación con un perfil aéreo real usa una referencia de superficie sintética y no demuestra la validez geológica de una superficie real.
+
+Validación: 226 pruebas 3D aprobadas, incluyendo identidad y orden de trazas, huecos no interpolados, modos de delay, capas procesadas, controles 2D/3D y un archivo ReflexW real con referencia sintética y hash conservado. La regresión 2D seleccionada registró 102 aprobadas y una omitida por faltar el ZIP histórico de referencia. El ejecutable empaquetado abrió una escena sintética con metadatos de superficie relativa y pasó Verify_Windows en este equipo; no se probó manualmente el flujo completo con un CSV de superficie real en el ejecutable ni en otro PC. Pyqtgraph emitió una advertencia de desconexión de señal al terminar la batería 3D.

@@ -84,7 +84,8 @@ def test_splash_asset_and_metadata():
     source=(root/"echodzpro/ui/splash.py").read_text(encoding="utf-8")
     assert "Diego Zamorano and Andrés Rivera" in source
     assert "University of Chile · 2026" in source and "__version__" in source
-    assert "sonar_symbol.png" in (root/"Build_Windows.bat").read_text()
+    assert "EchoDZPRO.spec" in (root/"Build_Windows.bat").read_text()
+    assert "sonar_symbol.png" in (root/"EchoDZPRO.spec").read_text()
 
 def test_sonardzpro_tables():
     import hashlib

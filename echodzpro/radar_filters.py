@@ -4,6 +4,7 @@ import math
 import numpy as np
 from scipy.linalg import solve_toeplitz
 from scipy.signal import lfilter
+from . import filters1d, gains, spatial
 
 DC = "Radar remove DC"
 DEWOW = "Radar Dewow"
@@ -20,6 +21,40 @@ WEAK = "Radar mask weak traces"
 PARTIAL = "Radar mask partial traces"
 SPIKE = "Radar spiking deconvolution"
 PREDICT = "Radar predictive deconvolution"
+ENERGY_DECAY = "Radar energy decay"
+# New IDs distinguish shared calculations from historical radar recipes.
+# Each row maps visible MHz/ns values to the shared implementation's Hz/ms.
+SHARED_FILTERS = {
+    "Radar shared DC": ("Remove DC", ()),
+    "Radar shared Dewow": ("Dewow", (1e-6,)),
+    "Radar shared FFT Band-pass": ("FFT Band-pass", (1e6, 1e6, 1.)),
+    "Radar shared FFT Low-pass": ("FFT Low-pass", (1e6, 1.)),
+    "Radar shared FFT High-pass": ("FFT High-pass", (1e6, 1.)),
+    "Radar shared Butterworth Band-pass": ("Butterworth Band-pass", (1e6, 1e6, 1.)),
+    "Radar shared Butterworth Low-pass": ("Butterworth Low-pass", (1e6, 1.)),
+    "Radar shared Butterworth High-pass": ("Butterworth High-pass", (1e6, 1.)),
+    "Radar shared Notch": ("Notch", (1e6, 1e6, 1.)),
+    "Radar shared Mean Time": ("Mean Time", (1e-6,)),
+    "Radar shared Median Time": ("Median Time", (1e-6,)),
+    "Radar shared Spiking deconvolution": (filters1d.SPIKE, (1e-6, 1.)),
+    "Radar shared Predictive deconvolution": (filters1d.PREDICT, (1e-6, 1e-6, 1.)),
+}
+SHARED_AGC = "Radar shared AGC"
+SHARED_GAIN = "Radar shared Gain function"
+SHARED_NORMALIZE = "Radar shared Trace normalize"
+SHARED_DISTANCE = "Radar shared X-distance decay"
+SHARED_GAINS = {SHARED_AGC: ("AGC-Gain", (1e-6, 1.)),
+                SHARED_GAIN: ("Gain function", (1., 1e-6, 1.)),
+                SHARED_NORMALIZE: ("Trace normalize", (1., 1.))}
+SHARED_SPATIAL = {"Radar shared " + name: name for name in (
+    spatial.STRIPE, spatial.MEAN, spatial.SUB, spatial.STACK, spatial.BACKGROUND,
+    spatial.DIFF, spatial.TAPER, *spatial.XY)}
+SUPERSEDED = frozenset({DC, DEWOW, BAND, BUTTER, AGC, SPIKE, PREDICT, BACKGROUND, MIX})
+DISPLAY_NAMES = {key: name for key, (name, _) in SHARED_FILTERS.items()}
+DISPLAY_NAMES.update({key: name for key, (name, _) in SHARED_GAINS.items()})
+DISPLAY_NAMES.update(SHARED_SPATIAL)
+DISPLAY_NAMES[ENERGY_DECAY] = "Energy decay"
+DISPLAY_NAMES[SHARED_DISTANCE] = gains.HORIZONTAL
 FREQ = ("Low frequency (MHz)","High frequency (MHz)")
 WINDOW = "Window (ns)"
 WIDTH = "Odd trace count (1-101)"
@@ -33,9 +68,29 @@ PARAMS = {
     WEAK:("Threshold (% median nonzero RMS)",), PARTIAL:(),
     SPIKE:(LENGTH,LOAD), PREDICT:(LENGTH,"Prediction lag (ns)",LOAD),
 }
-GAINS = {LINEAR,EXP,MANUAL,AGC}
-AIRBORNE_OPERATIONS = frozenset({DC,DEWOW,BAND,BUTTER} | GAINS)
-GRID = {BACKGROUND,MIX,MEDIAN,WEAK}
+LEGACY_OPERATIONS = tuple(PARAMS)
+PARAMS.update({
+    SHARED_AGC: ("AGC window (ns)", "Maximum gain (x)"),
+    ENERGY_DECAY: ("Gain (dB / µs)", "Gain limit (dB)"),
+})
+PARAMS.update({key: tuple(label.replace("(Hz)", "(MHz)").replace("(ms)", "(ns)")
+                          for label in filters1d.PARAMS[name])
+               for key, (name, _) in SHARED_FILTERS.items()})
+PARAMS.update({key: tuple(label.replace("(ms)", "(ns)") for label in gains.PARAMS[name])
+               for key, (name, _) in SHARED_GAINS.items()})
+PARAMS.update({key: tuple(label.replace("(ms)", "(ns)") for label in spatial.PARAMS[name])
+               for key, name in SHARED_SPATIAL.items()})
+PARAMS[SHARED_DISTANCE] = (*gains.PARAMS[gains.HORIZONTAL], "Distance CRS EPSG (0 = native)")
+BOUNDS = {key: tuple(tuple(v / scale for v, scale in zip(bound, scales, strict=True))
+                     for bound in gains.BOUNDS[name]) for key, (name, scales) in SHARED_GAINS.items()}
+BOUNDS[ENERGY_DECAY] = ((-100., 0.), (100., 80.))
+GAINS = {LINEAR,EXP,MANUAL,AGC,ENERGY_DECAY,SHARED_DISTANCE, *SHARED_GAINS}
+# Trace-local shared filters also apply to airborne records; their temporal
+# operators are independent of the absolute start time of each trace.
+AIRBORNE_OPERATIONS = frozenset({DC,DEWOW,BAND,BUTTER} | GAINS | {
+    key for key in SHARED_FILTERS
+})
+GRID = {BACKGROUND,MIX,MEDIAN,WEAK, *SHARED_SPATIAL}
 QC = {WEAK,PARTIAL}
 
 
@@ -45,6 +100,38 @@ def defaults(op,fs,ns):
     lo = min(3.,hi/4)
     length = min(max(100.,2*dt),128*dt)
     win = min(max(dt,200.),dt*100001)
+    if op == ENERGY_DECAY:
+        return 3., 20.
+    if op == SHARED_AGC:
+        return min(win, max(3, ns - 1) * dt), 20.
+    if op == SHARED_GAIN:
+        return 1., max(dt, 100.), 40.
+    if op == SHARED_DISTANCE:
+        return -3., 0.
+    if op in SHARED_GAINS:
+        return gains.defaults(SHARED_GAINS[op][0], fs, ns)
+    if op in SHARED_SPATIAL:
+        name = SHARED_SPATIAL[op]
+        if name in spatial.XY or name == spatial.TAPER:
+            return min(3, ns) * dt, 3
+        return spatial.defaults(name, fs, ns)
+    if op in SHARED_FILTERS:
+        name, scales = SHARED_FILTERS[op]
+        time_window = min(max(3., round(win / dt)), max(3, ns - 1)) * dt
+        if name in filters1d.WINDOWS:
+            return (time_window,)
+        if name in (filters1d.SPIKE, filters1d.PREDICT):
+            taps = min(128, max(2, ns // 5), max(2, ticks(length, dt)))
+            return (taps * dt, 1.) if name == filters1d.SPIKE else (taps * dt, dt, 1.)
+        if name == "Notch":
+            return hi, .1 * hi, 15.
+        if name.startswith("FFT"):
+            return (lo, hi, 10.) if name.endswith("Band-pass") else (
+                (hi, 10.) if name.endswith("Low-pass") else (lo, 10.))
+        if name.startswith("Butterworth"):
+            return (lo, hi, 4) if name.endswith("Band-pass") else (
+                (hi, 4) if name.endswith("Low-pass") else (lo, 4))
+        return tuple(v / s for v, s in zip(filters1d.defaults(name, fs, ns), scales, strict=True))
     return {DC:(), DEWOW:(win,), BAND:(lo,hi,min(1.,lo)), BUTTER:(lo,hi,4),
             AGC:(win,30), LINEAR:(10,), EXP:(10,), MANUAL:(2,),
             BACKGROUND:(), MIX:(5,), MEDIAN:(min(max(50.,dt),dt*100001),3),
@@ -61,6 +148,26 @@ def validate(op,p,fs,ns):
         raise ValueError("Invalid radar parameters.")
     if not fs or not math.isfinite(fs) or fs<=0:
         raise ValueError("Missing radar sampling frequency.")
+    if op in SHARED_FILTERS:
+        name, scales = SHARED_FILTERS[op]
+        filters1d.validate(name, tuple(v * s for v, s in zip(p, scales, strict=True)), fs, ns)
+        return
+    if op == SHARED_DISTANCE:
+        gains.validate(gains.HORIZONTAL, p[:1], fs, ns)
+        if not 0 <= p[1] <= 999999 or p[1] != int(p[1]):
+            raise ValueError("Use a valid distance CRS EPSG code.")
+        return
+    if op in SHARED_GAINS:
+        name, scales = SHARED_GAINS[op]
+        gains.validate(name, tuple(v * s for v, s in zip(p, scales, strict=True)), fs, ns)
+        return
+    if op in SHARED_SPATIAL:
+        name = SHARED_SPATIAL[op]
+        values = (p[0] * 1e-6, *p[1:]) if name in spatial.XY or name == spatial.TAPER else p
+        spatial.validate(name, values, fs, ns)
+        return
+    if op == ENERGY_DECAY and not (-100. <= p[0] <= 100. and 0. <= p[1] <= 80.):
+        raise ValueError("Use a gain rate from -100 to 100 dB/µs and a limit from 0 to 80 dB.")
     dt = 1e9/fs
     if op in (DEWOW,MEDIAN,AGC) and not 1 <= p[0]/dt <= 100001:
         raise ValueError("Window must span 1 to 100001 samples.")
@@ -172,7 +279,18 @@ def _trace(x,op,p,dt):
     return y
 
 
-def apply(op,p,fs,data,*,records=None,partial=None,check=None,progress=None):
+def distance(profile, epsg):
+    from .distances import cumulative_distance
+    from pyproj import CRS
+
+    source_crs = CRS.from_epsg(int(epsg)) if epsg else None
+    result, note = cumulative_distance(profile, source_crs=source_crs)
+    if result is None:
+        raise ValueError("X-distance decay requires measured distance for every trace. " + note)
+    return result
+
+
+def apply(op,p,fs,data,*,records=None,partial=None,check=None,progress=None,distance=None):
     """One derived layer; leave every unsupported or missing sample masked."""
     ns,nt = data.shape
     def step(i,n):
@@ -182,6 +300,50 @@ def apply(op,p,fs,data,*,records=None,partial=None,check=None,progress=None):
             progress(i,n)
     step(0,1)
     validate(op,p,fs,ns)
+    if op in SHARED_SPATIAL:
+        name = SHARED_SPATIAL[op]
+        values = (p[0] * 1e-6, *p[1:]) if name in spatial.XY or name == spatial.TAPER else p
+        result = np.full(data.shape, np.nan)
+        fully_valid = np.isfinite(data).all(axis=0)
+        breaks = ~fully_valid[:-1] | ~fully_valid[1:]
+        if records is not None:
+            breaks |= np.abs(np.diff(records)) != 1
+        edges = np.r_[0, np.flatnonzero(breaks) + 1, nt]
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            step(lo, nt)
+            section = data[:, lo:hi]
+            if hi - lo == 1 and not fully_valid[lo]:
+                result[:, lo:hi] = section
+            else:
+                result[:, lo:hi] = spatial.apply(name, values, fs, section)
+        result[~np.isfinite(result)] = np.nan
+        step(1, 1)
+        return result
+    if op in SHARED_FILTERS or op in SHARED_GAINS or op in (ENERGY_DECAY, SHARED_DISTANCE):
+        if op == SHARED_DISTANCE and distance is None:
+            raise ValueError("X-distance decay requires measured distance for every trace.")
+        result = np.full(data.shape, np.nan)
+        factor = (gains.energy_decay_factor(ns, fs, *p, 1e-6).astype(np.float32)
+                  if op == ENERGY_DECAY else None)
+        for first in range(0, nt, 24):
+            step(first, nt)
+            columns = slice(first, first + 24)
+            block = np.asarray(data[:, columns], dtype=float)
+            if op in SHARED_FILTERS:
+                name, scales = SHARED_FILTERS[op]
+                result[:, columns] = filters1d.apply(
+                    name, tuple(v * s for v, s in zip(p, scales, strict=True)), fs, block)
+            elif op in SHARED_GAINS:
+                name, scales = SHARED_GAINS[op]
+                result[:, columns] = gains.apply(name, tuple(v * s for v, s in zip(p, scales, strict=True)), fs, block)
+            elif op == SHARED_DISTANCE:
+                result[:, columns] = gains.apply(gains.HORIZONTAL, p[:1], fs, block, distance=distance[columns])
+            else:
+                with np.errstate(over="ignore", invalid="ignore"):
+                    result[:, columns] = block.astype(np.float32) * factor[:, None]
+        result[~np.isfinite(result)] = np.nan
+        step(1,1)
+        return result
     a = np.asarray(data,dtype=np.float32).astype(float)
     if np.isinf(a).any():
         raise ValueError("Radar amplitude exceeds the processing range.")

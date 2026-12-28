@@ -1,14 +1,29 @@
 """Shared small/large native-coordinate map with viewport navigation."""
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt,QRectF,QSignalBlocker,QSettings
-from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QMenu,QMessageBox,QToolButton,QHBoxLayout
+from PySide6.QtCore import Qt,QRectF,QSignalBlocker,QSettings,QTimer
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QMenu,QMessageBox,QToolButton,QHBoxLayout,QToolTip
 from .basemap import BASEMAP_NAMES, BASEMAP_CREDITS
 from .qt_tiles import TileLayer
-from .map_model import native_txt,project_tracks,visible_window,viewport_box,nearest_track,center_range,track_point,union_boxes,follow_bounds
+from .map_model import TRACK_TYPES,TRACK_SECONDARY,track_type,native_txt,project_tracks,visible_window,viewport_box,nearest_track,center_range,track_point,union_boxes,follow_bounds
 from .icons import tool_icon
 
-class VerticalMapAxis(pg.AxisItem):
+class MapAxis(pg.AxisItem):
+    def tickStrings(self, values, scale, spacing):
+        digits = int(np.clip(np.ceil(-np.log10(abs(spacing * scale))), 0, 10)) if spacing and scale else 0
+        return [f"{value * scale:.{digits}f}" for value in values]
+
+    def drawPicture(self, p, axisSpec, tickSpecs, textSpecs):
+        kept = []
+        for spec in textSpecs:
+            rect = spec[0]
+            if any(rect.adjusted(-3, 0, 3, 0).intersects(item[0]) for item in kept):
+                continue
+            kept.append(spec)
+        super().drawPicture(p, axisSpec, tickSpecs, kept)
+
+
+class VerticalMapAxis(MapAxis):
     """Rotate the numeric tick labels, not only the axis title."""
     def boundingRect(self):
         rect=super().boundingRect()
@@ -30,14 +45,21 @@ class VerticalMapAxis(pg.AxisItem):
             if any(a<hi+3 and b>lo-3 for lo,hi in used):continue
             used.append((a,b))
             p.save()
-            p.translate(rect.right()-8,rect.center().y())
+            p.translate(rect.right()-6,rect.center().y())
             p.rotate(-90)
             p.drawText(QRectF(-rect.width()/2,-rect.height()/2,rect.width(),rect.height()),int(flags),label)
             p.restore()
 
+class WaypointLabel(pg.TextItem):
+    def updateTextPos(self):
+        super().updateTextPos()
+        self.textItem.moveBy(8, 0)
+
+
 class TrackMap(pg.PlotWidget):
     def __init__(self,window):
-        super().__init__(background="w",axisItems={"left":VerticalMapAxis(orientation="left")})
+        super().__init__(background="w",axisItems={"left":VerticalMapAxis(orientation="left"),
+                                                  "bottom":MapAxis(orientation="bottom")})
         self.owner=window
         self.active_track=None
         self._tracks=()
@@ -51,17 +73,25 @@ class TrackMap(pg.PlotWidget):
         self.follow=True
         self.follow_button=None
         self.credit_button=None
+        self.legend=None
         self._profile_tracks={}
         self._last_box=None
         self._last_hover=None
         self._drag = None
+        self._hover_position = None
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(500)
+        self._hover_timer.timeout.connect(self._show_track_tooltip)
+        self.viewport().setMouseTracking(True)
         self._mark_items=[]
         self.basemap=True
         self.provider="satellite"
         self.attribution=None
         self.setMenuEnabled(False)
         self.getViewBox().setMenuEnabled(False)
-        self.getAxis("left").setStyle(tickTextWidth=23,autoExpandTextSpace=False)
+        self.getAxis("left").setStyle(tickTextWidth=15,tickTextOffset=1,autoExpandTextSpace=False)
+        self.getAxis("bottom").setStyle(tickTextOffset=1)
         self.viewport().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.viewport().customContextMenuRequested.connect(lambda point:self._provider_menu(self.viewport().mapToGlobal(point)))
         self.tiles=TileLayer(self)
@@ -92,6 +122,13 @@ class TrackMap(pg.PlotWidget):
         self.follow_button.setToolTip("Auto-center and zoom map to the visible acoustic interval")
         self.follow_button.toggled.connect(self.set_follow)
         row.addWidget(self.follow_button)
+        if self is self.owner.track_plot:
+            self.expand_button=QToolButton()
+            self.expand_button.setObjectName("expandLocationMap")
+            self.expand_button.setIcon(tool_icon("map_expand"))
+            self.expand_button.setToolTip("Open large location map")
+            self.expand_button.clicked.connect(self.owner.open_large_map)
+            row.addWidget(self.expand_button)
         self.txt_button = QToolButton()
         self.txt_button.setObjectName("txtMapDatum")
         self.txt_button.setCheckable(True)
@@ -115,6 +152,11 @@ class TrackMap(pg.PlotWidget):
         self.credit_button.clicked.connect(self.show_credits)
         row.addWidget(self.credit_button)
         layout.addLayout(row)
+        self.legend=QLabel()
+        self.legend.setObjectName("trackTypeLegend")
+        self.legend.setWordWrap(True)
+        self.legend.setStyleSheet("font-size: 10px;")
+        layout.addWidget(self.legend)
         self.update_attribution()
 
     def source_reference(self,p):
@@ -248,11 +290,15 @@ class TrackMap(pg.PlotWidget):
         p=self.owner.plot
         profiles=p.pair.profiles if p.pair is not None else (p.profile,)
         entries={e.id:e for e in session.entries}
-        for id,t in self._tracks:
+        for id,t in sorted(self._tracks,key=lambda item:any(entries[item[0]].profile is q for q in profiles)):
             profile=entries[id].profile
             self._profile_tracks[profile.source]=t
             selected=any(profile is q for q in profiles)
-            self.plot(t.x,t.y,pen=pg.mkPen("#2563eb" if selected else "#9ca3af",width=2 if selected else 1),connect="finite")
+            kind=track_type(profile)
+            color=(TRACK_TYPES if selected else TRACK_SECONDARY)[kind]
+            if selected:
+                self.plot(t.x,t.y,pen=pg.mkPen("#111827",width=5),connect="finite")
+            self.plot(t.x,t.y,pen=pg.mkPen(color,width=3.5 if selected else 3),connect="finite")
             if id==active.id or (selected and self.active_track is None):
                 self.active_track=t
             if selected:
@@ -260,10 +306,17 @@ class TrackMap(pg.PlotWidget):
                 if len(ids):
                     for j,c in ((ids[0],"#16a34a"),(ids[-1],"#dc2626")):
                         self.plot([t.x[j]],[t.y[j]],pen=None,symbol="o",symbolBrush=c,symbolSize=7)
-        if active and native_txt(active.profile):
-            group = [t for id,t in self._tracks if native_txt(entries[id].profile)]
-            if len(group)>1:
-                self._txt_extent = union_boxes(viewport_box(t,(0,len(t.x))) for t in group)
+        represented={entries[id].profile.source.sha256 for id,_ in self._tracks}
+        if len(represented)>1:
+            self._txt_extent = union_boxes(viewport_box(t,(0,len(t.x))) for _,t in self._tracks)
+        if self.legend is not None:
+            kinds={track_type(entries[id].profile) for id,_ in self._tracks}
+            missing={e.path.name for e in session.entries if e.profile.source.sha256 not in represented}
+            labels=" &nbsp; ".join(f'<span style="color:{color}">●</span> {kind}'
+                for kind,color in TRACK_TYPES.items() if kind in kinds)
+            if missing: labels+=f'<br><span style="color:#9a3412">{len(missing)} file(s) without compatible map coordinates</span>'
+            self.legend.setText(labels)
+            self.legend.setToolTip("Tracks without compatible coordinates: " + ", ".join(sorted(missing)) if missing else "Track colors by acquisition type")
         self.rectangle=pg.PlotDataItem(pen=pg.mkPen("#ef4444",width=2))
         self.rectangle.setZValue(10)
         self.addItem(self.rectangle,ignoreBounds=True)
@@ -277,7 +330,7 @@ class TrackMap(pg.PlotWidget):
         self.getAxis("left").showLabel(False)
         if self.active_track is not None:
             t=self.active_track
-            self.setToolTip(f"Drag the red rectangle to move along the profile. | {t.x_label} | {t.y_label} | {t.reference} | {len(self._tracks)} compatible channel(s)" + (" | Confirm WGS 84 to include remaining TXT tracks" if self.projected and native_txt(active.profile) and not self.txt_button.isChecked() else ""))
+            self.setToolTip("")
             self.autoRange()
         else:self.setToolTip("No valid native coordinates")
         self.update_viewport(force=True)
@@ -291,29 +344,43 @@ class TrackMap(pg.PlotWidget):
         plot=self.owner.plot
         tool=plot.annotation_tool
         if tool is None or plot.profile is None:return
-        from .map_model import trace_at_cursor
-        from .viewer import geometry
-        mark_geometry=geometry(plot.profile) if plot.airborne_surface_active else plot.display_geometry
-        for mark in tool.marks():
-            if mark.kind=="brush":continue
-            ref=trace_at_cursor(mark_geometry,*mark.points[0],plot.pair,plot.profile)
-            if ref is None:continue
-            p,j=ref
+        from .waypoint_context import waypoints, locate
+        marks=waypoints(self.owner)
+        active_key=tool.key()
+        active_colors=[pg.mkColor(mark.color) for entry,paired,mark in marks
+                       if (entry.id,paired)==active_key]
+        candidates=('#1687ef','#f59e0b','#b447df','#26bb8a')
+        def distinction(color):
+            c=pg.mkColor(color)
+            return min(((c.red()-v.red())**2+(c.green()-v.green())**2+(c.blue()-v.blue())**2
+                        for v in active_colors),default=1)
+        secondary=max(candidates,key=distinction)
+        for entry,paired,mark in marks:
+            try:p,j,sample=locate(self.owner,entry,paired,mark)
+            except (ValueError,RuntimeError,IndexError):continue
             xy=track_point(self._profile_tracks.get(p.source),j)
             if mark.kind=="ground":
-                from .qt_annotations import native_ground
                 from echodzpro.waypoints import bottom_position
-                from echodzpro.rsd_crs import effective_rsd_crs
                 from pyproj import Transformer
                 if not self.projected:continue
                 try:
-                    sample=native_ground(plot,p,j,mark.points[0])
-                    lon,lat=bottom_position(p,j,sample,effective_rsd_crs(p,self.owner.session.project))
+                    lon,lat=bottom_position(p,j,sample,self.source_reference(p))
                     xy=Transformer.from_crs(4326,3857,always_xy=True).transform(lon,lat,errcheck=True)
                 except (ValueError,RuntimeError,IndexError):continue
             if xy is None:continue
-            item=pg.ScatterPlotItem([xy[0]],[xy[1]],symbol="t" if mark.kind=="ground" else "d" if mark.kind=="waypoint" else "+",size=12,brush=mark.color,pen=pg.mkPen(mark.color,width=2))
-            self.addItem(item,ignoreBounds=True);item.setZValue(18);self._mark_items.append(item)
+            selected=(entry.id,paired)==active_key
+            item = pg.ScatterPlotItem([xy[0]], [xy[1]], symbol="o", size=11,
+                                      brush=mark.color if selected else secondary, pen=pg.mkPen("k", width=1.5))
+            self.addItem(item, ignoreBounds=True)
+            item.setZValue(18)
+            self._mark_items.append(item)
+            if mark.label:
+                label = WaypointLabel(mark.label, color="#ffffff", fill=pg.mkBrush("#283440"),
+                                      anchor=(0, .5))
+                label.setPos(*xy)
+                self.addItem(label, ignoreBounds=True)
+                label.setZValue(19)
+                self._mark_items.append(label)
 
     def update_cursor(self,reference):
         if self.cross is None:return
@@ -344,8 +411,8 @@ class TrackMap(pg.PlotWidget):
         x0,x1,y0,y1=b
         self.rectangle.setData([x0,x1,x1,x0,x0],[y0,y0,y1,y1,y0])
         if self.follow and self._drag is None:
-            overview = (self._txt_extent is not None and
-                        window == (0,p.display_geometry.x.count))
+            along=p.display_geometry.y if p.display_geometry.side else p.display_geometry.x
+            overview = (self._txt_extent is not None and window == (0,along.count))
             bounds=follow_bounds(self._txt_extent if overview else b,
                                  factor=1.12 if overview else 2.5,
                                  minimum=8. if self.projected else 0.)
@@ -371,7 +438,7 @@ class TrackMap(pg.PlotWidget):
             g = p.display_geometry
             ranges = tuple(map(tuple, p.getViewBox().viewRange()))
             axis = g.y if g.side else g.x
-            center = (np.mean(ranges[int(g.side)]) - axis.origin) / axis.step
+            center = float(axis.position(np.mean(ranges[int(g.side)])))
             candidates = []
             for side, profile in enumerate(p.pair.profiles if p.pair else (p.profile,)):
                 track = self._profile_tracks.get(profile.source)
@@ -418,14 +485,56 @@ class TrackMap(pg.PlotWidget):
     def mouseMoveEvent(self, event):
         pos = event.position().toPoint()
         if self._drag is not None:
+            self._hover_timer.stop()
+            QToolTip.hideText()
             self._drag_to(pos)
             event.accept()
             return
         super().mouseMoveEvent(event)
-        if self._inside_window(pos):
+        self._hover_position = pos
+        QToolTip.hideText()
+        self._hover_timer.start()
+        hit = self._track_at(self.mapToScene(pos))
+        active = self.owner.session.active
+        if hit is not None and active is not None and hit[0] != active.id:
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+        elif self._inside_window(pos):
             self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
-        elif self.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor:
+        elif self.viewport().cursor().shape() in (Qt.CursorShape.OpenHandCursor, Qt.CursorShape.PointingHandCursor):
             self.viewport().unsetCursor()
+
+    def _track_at(self, scene):
+        active = self.owner.session.active
+        box = self.getViewBox()
+        if active is None or not box.sceneBoundingRect().contains(scene):
+            return None
+        point = box.mapSceneToView(scene)
+        return nearest_track(self._tracks, active.id, point.x(), point.y(),
+                             units_per_pixel=tuple(map(abs, box.viewPixelSize())))
+
+    def _show_track_tooltip(self):
+        pos = self._hover_position
+        active = self.owner.session.active
+        if pos is None or active is None:
+            return
+        scene = self.mapToScene(pos)
+        box = self.getViewBox()
+        if not box.sceneBoundingRect().contains(scene):
+            return
+        point = box.mapSceneToView(scene)
+        hit = nearest_track(self._tracks, active.id, point.x(), point.y(),
+                            units_per_pixel=tuple(map(abs, box.viewPixelSize())))
+        if hit is None or hit[0] == active.id:
+            return
+        entry = next((e for e in self.owner.session.entries if e.id == hit[0]), None)
+        if entry is not None:
+            QToolTip.showText(self.viewport().mapToGlobal(pos), entry.path.name, self.viewport())
+
+    def leaveEvent(self, event):
+        self._hover_timer.stop()
+        self._hover_position = None
+        QToolTip.hideText()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self._drag is not None and event.button() == Qt.MouseButton.LeftButton:
@@ -447,14 +556,21 @@ class TrackMap(pg.PlotWidget):
         self._navigate_click(event.scenePos())
 
     def _navigate_click(self, scene_pos):
-        point=self.getViewBox().mapSceneToView(scene_pos)
         active=self.owner.session.active
         if active is None:return
-        hit=nearest_track(self._tracks,active.id,point.x(),point.y(),
-                          units_per_pixel=self.getViewBox().viewPixelSize())
+        hit=self._track_at(scene_pos)
         if hit is None:return
         id,j=hit
         if id!=active.id:
+            entry = next((e for e in self.owner.session.entries if e.id == id), None)
+            if entry is None:
+                return
+            answer = QMessageBox.question(self, "Change profile?",
+                f"Switch to profile {entry.path.name}?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
             self.owner.session.select(id)
             self.owner.refresh()
             self.refresh_tracks()
@@ -466,8 +582,10 @@ class TrackMap(pg.PlotWidget):
 class LargeMap(QDialog):
     def __init__(self,window):
         super().__init__(window)
+        self.setWindowFlag(Qt.WindowType.Tool, True)
+        self.setWindowModality(Qt.WindowModality.NonModal)
         self.setWindowTitle("Location map")
-        self.resize(900,650)
+        self.resize(680,500)
         layout=QVBoxLayout(self)
         layout.addWidget(QLabel("Green: start; red: end / viewport. Click a track to select/navigate."))
         self.map=TrackMap(window)

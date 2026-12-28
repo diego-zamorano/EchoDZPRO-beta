@@ -1,6 +1,15 @@
-# EchoDZPRO v0.59.1 RC2
+# EchoDZPRO v0.60.58 3D prototype
 
-2D candidate for audit and user acceptance before 3D. ReflexW exports explicitly retain trace header and delay provenance. See docs/auditoria_v0_59.md.
+En la distribución Windows, `Herramientas/Diagnose_3D.bat` ejecuta un diagnóstico sintético aislado del framebuffer 3D y guarda un informe temporal. La prueba no confirma la presentación en pantalla ni valida las interpretaciones científicas.
+
+On Windows, open `EchoDZPRO_v0.64.exe` for the graphical application without a console. `EchoDZPRO-CLI.exe` is provided separately for diagnostic commands and the verification script.
+
+The 2D application remains a candidate pending full user acceptance. This release
+adds an experimental, separate-process 3D viewer with navigation, profile curtains,
+terrain and interpreted surfaces subject to documented scientific limitations. See docs/scene3d_prototype.md
+and docs/auditoria_v0_59.md. ReflexW exports retain trace header and delay provenance.
+
+RC3 rejects project destinations that point to ReflexW companion headers, including symbolic and hard links. Reopening verifies the companion header hashes after decoding all profiles. Saving through a linked directory writes source paths relative to the resolved directory.
 
 In v0.58, airborne radar supports manual and Smart Picking in instrument time, per-trace filters, and native-grid PNG/NPZ exports. Spatial filters, deconvolution and correction of individual ReflexW delays remain pending. See docs/validacion_v0_58.md for implementation and validation limits.
 
@@ -22,7 +31,7 @@ GPR horizons use instrument time in ns. Use two or more Smart Picking anchors an
 
 Use File > Export on a GPR recording for the full native PNG, scientific NPZ arrays, GPS or interpretation products. Use Picking > Settings > Export Picking for a selected horizon. Vertical pick values are instrument time in ns. See docs/validacion_v0_54.md.
 
-For the Windows candidate, extract the entire ZIP and double-click EchoDZPRO.exe. Keep the _internal folder beside it. Run Verify_Windows.bat for an offline scientific and graphical startup check. The report is written to the Windows temporary directory. The check does not require a recording.
+For the Windows candidate, extract the entire ZIP and double-click EchoDZPRO_v0.64.exe. Keep the _internal folder beside it. Run Verify_Windows.bat for an offline scientific and graphical startup check. The report is written to the Windows temporary directory. The check does not require a recording.
 
 To rebuild from source, use Build_Windows.bat with Python 3.13.5 x64. The default build environment is .build-env. Set ECHO_BUILD_ENV to use a separate dedicated environment.
 
@@ -398,3 +407,9 @@ Allow temporary space for the decode and immutable copies of the active grid plu
 its validity mask. The configured budget is an estimate for the importer and
 does not cap the Windows working set or filesystem cache. Project manifests
 continue pointing to the original recordings.
+
+Mixed projects: use **3D > 3D viewer with SideVu projection...** to choose a loaded SideVu recording and its bottom reference without changing the active 2D profile. SideVu is shown on an approximate relative plane.
+
+In the 3D viewer, **Export > Image PNG** saves the current viewport with a visible reference caption and imagery attribution. It is a visual image, not georeferenced data; use Scene archive for referenced 3D layers.
+
+In a connected 3D viewer, use **↻ Refresh from 2D** to rebuild after project changes. Confirm the warning: the new scene does not transfer 3D-only camera, terrain, measurements or surfaces. The previous view remains open if preparation is cancelled or fails.

@@ -10,6 +10,49 @@ from echodzpro.readers.gpr_txt import read_gpr_txt
 from echodzpro.readers.io import BudgetExceeded, CancellationToken, Cancelled, InvalidRecording
 
 
+def test_known_acquisition_uses_content_and_detects_later_changes(tmp_path, monkeypatch):
+    from echodzpro.readers import gpr_txt
+    from echodzpro.readers.io import ByteSource, SourceChanged
+    p = tmp_path / "known.txt"
+    original = b"TRAZA T120000.0 S3430.000 W07015.000 Z0 0x0000000100000002\n"
+    p.write_bytes(original)
+    digest = hashlib.sha256(original).hexdigest()
+    monkeypatch.setattr(gpr_txt, "_KNOWN_ACQUISITIONS", {(len(original), digest): (2, 12.5)})
+    settings = gpr_txt.known_acquisition(ByteSource(p))
+    assert settings["samples"] == 2 and settings["dt_ns"] == 12.5
+    verified = gpr_txt.import_gpr(p, options=settings)
+    assert verified.project.entries[0].profile.shape == (2, 1)
+    assert any("report" in notice for notice in verified.unavailable)
+    edited = dict(settings, dt_ns=10.)
+    imported = gpr_txt.import_gpr(p, options=edited)
+    assert imported.project.entries[0].profile.sample_axes[0].values[-1] == 10.
+    assert all("report" not in notice for notice in imported.unavailable)
+    p.write_bytes(original.replace(b"00000002", b"00000003"))
+    assert gpr_txt.known_acquisition(ByteSource(p)) is None
+    with pytest.raises(SourceChanged):
+        gpr_txt.import_gpr(p, options=edited)
+
+
+def test_unknown_gpr_does_not_infer_interval_from_length(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QLineEdit
+    from echodzpro.ui.qt_gpr import acquisition_settings
+    p = tmp_path / "unknown.txt"
+    p.write_bytes(b"TRAZA T120000.0 S3430.000 W07015.000 Z0 0x" + b"00000001" * 1024 + b"\n")
+    def inspect(dialog):
+        samples, interval, frequency = dialog.findChildren(QLineEdit)
+        assert samples.text() == "1024"
+        assert interval.text() == frequency.text() == ""
+        frequency.setText("80")
+        assert float(interval.text()) == 12.5
+        interval.setText("2,5")
+        assert float(frequency.text()) == 400
+        frequency.setText("0")
+        assert interval.text() == ""
+        return QDialog.DialogCode.Rejected
+    monkeypatch.setattr(QDialog, "exec", inspect)
+    assert acquisition_settings(None, p) is None
+
+
 def test_words_identity_gaps_and_gps(tmp_path):
     p = tmp_path/"test.txt"
     header = b"TRAZA T235959.25 S3430.000 W07015.000 Z-2.3 0x"
@@ -84,11 +127,11 @@ def test_cipreses_window_and_project(tmp_path,qtbot,monkeypatch):
     monkeypatch.setattr(QMessageBox,"information",lambda *a: QMessageBox.StandardButton.Ok)
     execute = QDialog.exec
     def accept(dialog):
-        if dialog.windowTitle() != "Ground radar acquisition":
-            return execute(dialog)
-        buttons = {b.text():b for b in dialog.findChildren(QPushButton)}
-        buttons["Use Cipreses 2024 settings"].click()
-        return QDialog.DialogCode.Accepted
+        if dialog.windowTitle() == "Ground radar acquisition":
+            from PySide6.QtWidgets import QLineEdit
+            assert [float(field.text()) for field in dialog.findChildren(QLineEdit)] == [1024, 12.5, 80]
+            return QDialog.DialogCode.Accepted
+        return execute(dialog)
     monkeypatch.setattr(QDialog,"exec",accept)
     window.open_rsd()
     profile = window.session.active.profile

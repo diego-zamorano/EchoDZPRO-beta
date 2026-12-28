@@ -38,7 +38,6 @@ def test_native_values_and_metadata(tmp_path,disk):
     [line(lat="S5060.0000")],
     [line(lon="W18100.0000")],
     [line(utc="246000")],
-    [line(utc="120001"),line(utc="120000")],
     [line(),line(payload="0000000000000000")],
     [b"TRAZA bad\n"],
     []])
@@ -47,6 +46,21 @@ def test_invalid(tmp_path,lines):
 
 def test_invalid_word(tmp_path):
     with pytest.raises(UnsupportedFormat):read_bubbles_txt(make(tmp_path,[line(payload="0000000100000000")]))
+
+@pytest.mark.parametrize('disk',[False,True])
+def test_retrograde_utc_trace_is_masked_without_changing_original(tmp_path,disk):
+    from echodzpro.readers.bubbles_txt import import_bubbles_txt
+    path=make(tmp_path,[line(utc="120001"),line(utc="120002"),line(utc="120001"),line(utc="120002"),line(utc="120003")])
+    before=path.read_bytes();result=read_bubbles_txt(path,cache_directory=tmp_path if disk else None);p=result.profile
+    assert result.invalid_utc_record_ids==(3,)
+    np.testing.assert_allclose(p.trace_axes[0].values,[0,1,np.nan,1,2],equal_nan=True)
+    np.testing.assert_array_equal(p.record_ids,[1,2,3,4,5])
+    assert result.headers[2].utc_seconds==43201
+    assert not p.valid_mask[:,2].any() and p.valid_mask[:,[0,1,3,4]].all() and path.read_bytes()==before
+    from echodzpro.ui.viewer import geometry,render_frame
+    frame=render_frame(p,geometry(p))
+    assert np.isnan(frame.data[:,2]).all()
+    assert 'masked as NoData' in import_bubbles_txt(path).unavailable[0]
 
 def test_irregular_ids(tmp_path):
     p=make(tmp_path,[line()]*4+[line(payload="00000000")]+[line()]*5)

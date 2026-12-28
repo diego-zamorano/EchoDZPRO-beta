@@ -1,0 +1,9 @@
+# v0.60.7 — Cortinas 3D de radar aéreo procesado
+
+Las cortinas aéreas ahora muestran capas ORIGINAL y PROCESSED por separado. Se evalúa la pila sobre la cuadrícula instrumental completa con las mismas rutas que la exportación radar 2D: cálculo segmentado para filtros espaciales y evaluador de cuadrícula completa para el resto. Se conservan máscaras, referencias, cabeceras de delay para el trazado y procedencia de las operaciones. La visualización prioriza la capa procesada y evita superponerla con la original.
+
+El tiempo almacenado y la hipótesis de suma del delay por traza siguen siendo opciones distintas; ambas representan distancia equivalente instrumental y no establecen profundidad física ni corrección topográfica. Los trabajos están sujetos a límites de memoria y cancelación. Una capa que exceda el presupuesto se omite con aviso; no se modifican las adquisiciones.
+
+El visor sigue siendo experimental: quedan pendientes una reapertura nativa de escenas, validación científica de superficies, definición física del radar aéreo y más comprobaciones con datos reales y equipos independientes.
+
+Validación: 165 pruebas 3D aprobadas con VTK y datos reales configurados, incluidos dos modos de delay y filtros en perfiles aéreos reales; una prueba sintética compara el filtro espacial segmentado con la ruta 2D. La regresión 2D seleccionada registró 37 aprobadas y cuatro omisiones iniciales; las tres pruebas con datos reales se ejecutaron después dentro de un conjunto de 12 aprobadas. El ZIP histórico sigue sin configurar. La aplicación empaquetada abrió una escena sintética y pasó la verificación portátil en este equipo; no se probó interactivamente la nueva capa en el ejecutable ni en otro PC. Pyqtgraph emitió una advertencia de desconexión de señal al finalizar la batería 3D.

@@ -1,8 +1,19 @@
 """Immutable numeric snapshots backed by bytes or a private disk mapping."""
 import mmap
+import shutil
 import tempfile
 from dataclasses import dataclass
 import numpy as np
+
+
+def _check_cache_space(directory, required):
+    """Check each allocation; free space may change while a job is running."""
+    margin=64*1024**2
+    available=shutil.disk_usage(directory).free
+    if available < required+margin:
+        raise OSError(f"Insufficient temporary disk space: need approximately "
+                      f"{(required+margin)/1024**2:.1f} MiB including reserve; "
+                      f"{available/1024**2:.1f} MiB available.")
 
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
@@ -24,6 +35,7 @@ class FrozenArray:
         else:
             if block_bytes < a.itemsize:
                 raise ValueError("Snapshot block budget cannot hold one sample.")
+            _check_cache_space(directory,a.nbytes)
             with tempfile.TemporaryFile(dir=directory) as file:
                 with np.nditer(a, flags=["external_loop", "buffered"], order=order,
                                buffersize=block_bytes // a.itemsize) as blocks:
@@ -62,6 +74,9 @@ def decode_grid(shape, dtype, directory=None):
         return np.empty(shape, dtype=dtype, order="F")
     dtype = np.dtype(dtype)
     size = int(shape[0]) * int(shape[1]) * dtype.itemsize
+    # Input grids are followed by immutable data/mask snapshots; reserve for
+    # those before allocating the first map and recheck every later snapshot.
+    _check_cache_space(directory,3*size)
     with tempfile.TemporaryFile(dir=directory) as file:
         file.truncate(size)
         mapping = mmap.mmap(file.fileno(), size, access=mmap.ACCESS_WRITE)

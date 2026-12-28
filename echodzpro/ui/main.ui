@@ -180,7 +180,7 @@
          </item>
          <item>
           <widget class="QWidget" name="plotHost">
-           <layout class="QVBoxLayout" name="plotHostLayout">
+           <layout class="QGridLayout" name="plotHostLayout">
             <property name="spacing">
              <number>3</number>
             </property>

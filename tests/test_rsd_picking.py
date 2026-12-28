@@ -122,3 +122,116 @@ def test_auto_preserves_interpreted_bottom():
     assert after.get(1).picks[p.key_at(0)].value==1.2
     assert p.key_at(2) not in after.get(1).picks
     assert after.get(1).picks[p.key_at(1)].provenance==Provenance.AUTOMATIC
+
+
+@pytest.mark.parametrize("mode", ["Traditional", "ClearVu"])
+def test_recorded_bottom_load_is_editable_and_preserves_existing(mode):
+    from echodzpro.picking import Pick
+    from echodzpro.picking.rsd import recorded_bottom_updates
+    q = synthetic(mode)
+    d = PingDepth(np.zeros(7), [4]*7, np.full(7, 41), [1., 1.55, 2.25, np.nan, 5., 0., 3.])
+    p = Profile(source=q.source, modality=q.modality, amplitudes=q.amplitudes,
+                amplitude_unit=q.amplitude_unit, record_ids=q.record_ids,
+                valid_mask=q.valid_mask, ping_depth=d)
+    c = PickingCatalog(p).edit_bottom([(p.key_at(0), Pick(1.2)),
+                                       (p.key_at(6), Pick(2.9, Provenance.SMART))])
+    original = p.amplitudes.tobytes()
+    updates = recorded_bottom_updates(c)
+    assert [p.position_of(k) for k, _ in updates] == [1, 5]
+    assert all(v.provenance is Provenance.IMPORTED for _, v in updates)
+    result = c.edit_bottom(updates)
+    assert result.get(1).picks[p.key_at(0)].value == 1.2
+    assert result.get(1).picks[p.key_at(6)].value == 2.9
+    assert result.get(1).picks[p.key_at(1)].value == 1.55
+    edited = result.edit_bottom([(p.key_at(1), Pick(1.6))])
+    assert edited.get(1).picks[p.key_at(1)].provenance is Provenance.MANUAL
+    assert not recorded_bottom_updates(result)
+    assert p.amplitudes.tobytes() == original
+
+
+def test_recorded_bottom_requires_unlocked_rsd_and_metadata():
+    from echodzpro.picking.rsd import recorded_bottom_updates
+    p = synthetic()
+    with pytest.raises(ValueError, match="Unlock"):
+        recorded_bottom_updates(PickingCatalog(p).properties(1, locked=True))
+    with pytest.raises(ValueError, match="metadata"):
+        recorded_bottom_updates(PickingCatalog(synthetic(variable=False)))
+    with pytest.raises(TypeError):
+        recorded_bottom_updates(p)
+
+
+def test_recorded_bottom_persistence(tmp_path):
+    from echodzpro.picking.files import load_picking, save_picking
+    from echodzpro.picking.rsd import recorded_bottom_updates
+    p = synthetic()
+    initial = PickingCatalog(p)
+    saved = initial.edit_bottom(recorded_bottom_updates(initial))
+    path = tmp_path / 'instrument.epick'
+    save_picking(saved, path)
+    restored = load_picking(p, path)
+    assert dict(restored.get(1).picks) == dict(saved.get(1).picks)
+    assert all(x.provenance is Provenance.IMPORTED for x in restored.get(1).picks.values())
+
+
+def _curved_recorded_profile(recorded, *, mask_gap=False):
+    count=len(recorded); depths=np.arange(101)*.05
+    curve=2.+.7*np.sin(np.linspace(0,np.pi,count))
+    amplitudes=np.full((101,count),10,dtype=np.uint16)
+    for j,value in enumerate(curve):
+        k=int(round(value/.05));amplitudes[k-1:k+2,j]=[100,200,100]
+    mask=np.ones_like(amplitudes,dtype=bool)
+    if mask_gap:mask[:,45:48]=False
+    p=Profile(source=SourceIdentity('a'*64,'rsd:1:0'),modality='Traditional',
+        amplitudes=amplitudes,valid_mask=mask,record_ids=np.arange(count),amplitude_unit='counts',
+        ping_depth=PingDepth(np.zeros(count),np.full(count,5.),np.full(count,101),recorded))
+    return p,curve
+
+
+def test_smart_recorded_guide_tracks_curved_bottom_and_preserves_gaps():
+    count=101;truth=2.+.7*np.sin(np.linspace(0,np.pi,count));recorded=truth.copy()
+    recorded[30:33]=np.nan;recorded[70]=4.5
+    p,truth=_curved_recorded_profile(recorded,mask_gap=True)
+    before=p.amplitudes.copy();updates=smart_segment(p,(0,40),(100,40),config=Detection(corridor_m=.25))
+    values=np.array([pick.value if pick is not None else np.nan for _,pick in updates])
+    assert abs(values[20]-truth[20])<.08 and abs(values[60]-truth[60])<.08
+    assert np.isnan(values[45:48]).all() and np.isnan(values[30:33]).all()
+    assert values[0]==2. and values[-1]==2. and not np.isfinite(values[70])
+    np.testing.assert_equal(p.amplitudes,before)
+
+
+def test_smart_ignores_recorded_bottom_when_any_anchor_disagrees():
+    count=101;truth=2.+.7*np.sin(np.linspace(0,np.pi,count));bad=truth.copy();bad[0]=3.2
+    p,_=_curved_recorded_profile(bad);without,_=_curved_recorded_profile(np.full(count,np.nan))
+    cfg=Detection(corridor_m=.25)
+    a=smart_segment(p,(0,40),(100,40),config=cfg)
+    b=smart_segment(without,(0,40),(100,40),config=cfg)
+    assert [(v.value if v else None) for _,v in a]==[(v.value if v else None) for _,v in b]
+
+
+def test_smart_cancellation():
+    from echodzpro.picking.rsd import smart_anchors
+    p,_=_curved_recorded_profile(np.full(101,np.nan))
+    token=CancellationToken();token.cancel()
+    with pytest.raises(Cancelled):smart_anchors(p,[(0,40),(100,40)],check=token.check)
+
+
+def test_recorded_bottom_does_not_switch_to_a_different_reflector():
+    count=101;recorded=np.full(count,3.0);p,truth=_curved_recorded_profile(recorded)
+    a=p.amplitudes.copy();a[59:62,:]=np.array([200,400,200],dtype=np.uint16)[:,None]
+    p=Profile(source=p.source,modality=p.modality,amplitudes=a,valid_mask=p.valid_mask,
+        record_ids=p.record_ids,amplitude_unit='counts',ping_depth=p.ping_depth)
+    cfg=Detection(corridor_m=.25)
+    result=smart_segment(p,(0,40),(100,40),config=cfg)
+    values=np.array([v.value if v else np.nan for _,v in result])
+    assert values[0]==2. and values[-1]==2.
+    assert not np.any(values[np.isfinite(values)]>2.5)
+    assert np.isnan(values[50])  # Unobserved within the manually defined corridor.
+
+
+def test_recorded_bottom_does_not_fill_an_unsupported_trace():
+    count=101;recorded=2.+.7*np.sin(np.linspace(0,np.pi,count));p,_=_curved_recorded_profile(recorded)
+    a=p.amplitudes.copy();a[:,50]=10
+    p=Profile(source=p.source,modality=p.modality,amplitudes=a,valid_mask=p.valid_mask,
+        record_ids=p.record_ids,amplitude_unit='counts',ping_depth=p.ping_depth)
+    result=smart_segment(p,(0,40),(100,40),config=Detection(corridor_m=.25))
+    assert result[50][1] is None

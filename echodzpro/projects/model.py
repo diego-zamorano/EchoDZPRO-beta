@@ -59,11 +59,13 @@ class Entry:
 
 class Project:
     """In-memory project session, single-threaded; history is per profile."""
-    def __init__(self, entries, active_id=None, *, max_commands=100, max_bytes=64*1024**2, rsd_crs=DEFAULT_RSD_CRS, rsd_crs_origin="default interpretation"):
+    def __init__(self, entries, active_id=None, *, max_commands=100, max_bytes=None, rsd_crs=DEFAULT_RSD_CRS, rsd_crs_origin="default interpretation"):
         entries = tuple(entries)
         if not entries or any(not isinstance(e, Entry) for e in entries):
             raise ValueError("At least one valid profile is required.")
         self._max_commands, self._max_bytes = max_commands, max_bytes
+        from .history import HistoryPool
+        self._history_pool=HistoryPool(max(256*1024**2,max_bytes or 0))
         self._entries = {e.id: e for e in entries}
         self._rsd_crs = validate_rsd_crs(rsd_crs)
         if rsd_crs_origin not in ("default interpretation", "user selected"):
@@ -75,10 +77,14 @@ class Project:
             raise ValueError("Duplicate profile IDs.")
         if len({e.profile.source for e in entries}) != len(entries):
             raise ValueError("Duplicate source streams.")
-        self._histories = {e.id: History(e.catalog, max_commands=max_commands, max_bytes=max_bytes)
+        self._histories = {e.id: History(e.catalog, max_commands=max_commands, max_bytes=self._history_budget(e),pool=self._history_pool)
                            for e in entries if e.catalog is not None}
         self._processing = {e.id: LayerHistory(e.processing) for e in entries}
         self._annotations={}
+        # Validated visual preferences for the optional 3D project scene.
+        self._scene3d_state=None
+        self._scene3d_base=None
+        self._scene3d_staging_root=None
         self._air_references={}
         self._cuts={}
         self._cut_metadata={}
@@ -99,11 +105,20 @@ class Project:
         if len(set(sources)) != len(sources) or set(sources) & {e.profile.source for e in self._entries.values()}:
             raise ValueError("Duplicate source streams.")
         new_histories = {e.id: History(e.catalog, max_commands=self._max_commands,
-                                     max_bytes=self._max_bytes) for e in entries if e.catalog is not None}
+                                     max_bytes=self._history_budget(e),pool=self._history_pool) for e in entries if e.catalog is not None}
         new_processing = {e.id: LayerHistory(e.processing) for e in entries}
         self._entries.update((e.id,e) for e in entries)
         self._histories.update(new_histories)
         self._processing.update(new_processing)
+
+    def _history_budget(self,entry):
+        """Bound default undo storage for large profiles; explicit limits win.
+
+        This is a conservative logical history estimate, not a reservation or
+        a guarantee on process RSS. Old commands are still evicted at the cap.
+        """
+        if self._max_bytes is not None:return self._max_bytes
+        return min(256*1024**2,max(64*1024**2,entry.profile.shape[1]*3072))
 
     def reorder_recordings(self, digests):
         """Move complete acquisitions, retaining channel order and per-ID histories."""
@@ -132,7 +147,8 @@ class Project:
             self._air_references.pop(id,None)
             for k in tuple(self._annotations):
                 if k[0]==id:self._annotations.pop(k)
-            self._histories.pop(id,None)
+            history=self._histories.pop(id,None)
+            if history is not None:self._history_pool.unregister(history)
             self._processing.pop(id)
         if self._active_id in ids:
             self._active_id = next(iter(self._entries))

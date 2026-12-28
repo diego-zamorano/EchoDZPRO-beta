@@ -63,6 +63,27 @@ def test_manual_depth():
     plan=project_sidevu(p,target_crs='EPSG:32618',catalog=cat,resolution=1)
     assert plan.info['pings_used']==2
 
+def test_selected_horizon_for_sidevu():
+    p=profile(); q=profile(1)
+    cat=PickingCatalog(q).edit_bottom([(q.key_at(i),Pick(3)) for i in range(5)])
+    cat=cat.add('Alternate bottom').edit(2,[(q.key_at(i),Pick(2)) for i in (1,3)])
+    np.testing.assert_equal(manual_depth(p,cat,2),[np.nan,2,np.nan,2,np.nan])
+    plan=project_sidevu(p,target_crs='EPSG:32618',catalog=cat,horizon_id=2,resolution=1)
+    assert plan.info['pings_used']==2
+    assert plan.info['depth_horizon_id']==2 and plan.info['depth_horizon_name']=='Alternate bottom'
+    assert plan.info['depth_method']=='P2 exact unique clock match'
+
+def test_picking_nearest_clock_keeps_gaps_and_tolerance():
+    p=profile(); original=profile(1)
+    q=Profile(source=original.source,modality=original.modality,amplitudes=original.amplitudes,
+              record_ids=original.record_ids,amplitude_unit=original.amplitude_unit,
+              coordinates=original.coordinates,ping_depth=original.ping_depth,
+              trace_axes=[Axis(AxisKind.ACQUISITION_TIME,[.02,1.02,2.02,3.02,4.02],'s')])
+    cat=PickingCatalog(q).edit_bottom([(q.key_at(i),Pick(2)) for i in (0,2,4)])
+    np.testing.assert_equal(manual_depth(p,cat,tolerance_ms=40),[2,np.nan,2,np.nan,2])
+    np.testing.assert_equal(manual_depth(p,cat,tolerance_ms=10),[np.nan]*5)
+    with pytest.raises(ValueError):manual_depth(p,cat,tolerance_ms=-1)
+
 def test_crs_budget_cancel():
     p=profile(crs=None)
     with pytest.raises(ValueError,match='Source CRS unknown'):project_sidevu(p,target_crs='EPSG:32618')

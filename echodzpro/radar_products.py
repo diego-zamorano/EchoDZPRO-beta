@@ -1,4 +1,5 @@
 """Native radar products. Display time shifts never change sample coordinates."""
+import base64
 import json
 import mmap
 import shutil
@@ -53,21 +54,57 @@ def radar_reference(p):
                 t0_ns=float(time[0]), dt_ns=float(time[1]-time[0]), samples=p.shape[0], traces=p.shape[1])
 
 
+def _radar_text(path, profile, data, valid, info, source_crs, token, progress):
+    from .readers.seismic_extended import _snapshot
+
+    geometry = _snapshot(profile.coordinates, profile.trace_axes)
+    if geometry["coordinates"] is not None:
+        geometry["coordinates"]["crs"] = profile.coordinates.crs or source_crs
+    info.update(
+        format="EchoDZPRO radar trace table",
+        schema=1,
+        layout="One tab-delimited row per trace: original record ID then amplitudes",
+        time_ns=instrument_time(profile).tolist(),
+        nodata="NaN",
+        geometry=geometry,
+    )
+    if profile.trace_headers is not None:
+        info["reflexw_trace_headers_base64"] = base64.b64encode(profile.trace_headers).decode("ascii")
+    count = profile.shape[1]
+    with path.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write("# " + json.dumps(info, allow_nan=False, separators=(",", ":")) + "\n")
+        for j, record in enumerate(profile.record_ids):
+            token.check()
+            trace = np.where(valid[:, j], data[:, j], np.nan)
+            stream.write(str(record) + "\t" + "\t".join(f"{value:.17g}" for value in trace) + "\n")
+            if progress and (j % 32 == 0 or j + 1 == count):
+                progress(count + j + 1, 2 * count)
+
+
 def export_radar(p, path, *, stack=None, palette="Grayscale", levels=None, inverse=True,
+                 source_crs=None, merge_provenance=None,
                  token=None, progress=None):
     token = token or CancellationToken()
     suffix = Path(path).suffix.lower()
-    if suffix not in (".png", ".npz"):
-        raise ValueError("Use PNG or NPZ for radar sections.")
+    if suffix not in (".png", ".npz", ".txt", ".sgy"):
+        raise ValueError("Use PNG, NPZ, tabulated TXT or SEG-Y for radar sections.")
     reference = radar_reference(p)
     label = RADAR_LABELS[p.modality]
     info = metadata(p, product=f"{label} native grid", **reference,
                     axes=["sample","trace"], processing=stack.dump() if stack else None,
                     filtered=bool(stack and any(layer.visible for layer in stack.layers)))
+    if merge_provenance is not None:
+        if suffix != '.sgy':
+            raise ValueError('Radar merge provenance requires SEG-Y output.')
+        info['merge_provenance'] = merge_provenance
     if p.modality is Modality.AIRBORNE:
         info.update(navigation_sha256=p.navigation_sha256, companion_sha256=p.companion_sha256,
-                    source_crs=p.coordinates.crs if p.coordinates is not None else None,
+                    source_crs=(p.coordinates.crs or source_crs) if p.coordinates is not None else None,
                     vertical_reference=p.coordinates.vertical_reference if p.coordinates is not None else None)
+        if p.trace_header_sources is not None:
+            info['trace_header_sources'] = p.trace_header_sources
+    if p.coordinates is not None and suffix == ".txt":
+        info["source_crs"] = p.coordinates.crs or source_crs
     if p.trace_headers is not None:
         info.update(
             vertical="ReflexW stored sample time (ns), without per-trace delay, time-zero or velocity correction",
@@ -86,7 +123,17 @@ def export_radar(p, path, *, stack=None, palette="Grayscale", levels=None, inver
         processed_valid = None
         if info["filtered"]:
             fs = sample_rate(p)
-            if airborne and suffix == ".npz":
+            if airborne and stack.spatial_grid:
+                from .spatial import grid
+                data = _scratch(resources, q.parent, p.shape, np.float64)
+                processed_valid = _scratch(resources, q.parent, p.shape, np.bool_)
+                grid(stack,p,np.arange(ns),np.arange(nt),out=data,check=token.check)
+                processed_valid[:]=np.isfinite(data)
+            elif airborne and stack.radar_grid:
+                data = stack.evaluate(raw, valid, fs=fs, records=p.record_ids, check=token.check,
+                                      profile=p, progress=(lambda i,n: progress(i,2*n)) if progress else None)
+                processed_valid = np.isfinite(data)
+            elif airborne and suffix in (".npz", ".txt", ".sgy"):
                 data = _scratch(resources, q.parent, p.shape, np.float64)
                 processed_valid = _scratch(resources, q.parent, p.shape, np.bool_)
                 for start in range(0, nt, width):
@@ -94,15 +141,27 @@ def export_radar(p, path, *, stack=None, palette="Grayscale", levels=None, inver
                     end = min(start + width, nt)
                     block = slice(start, end)
                     filtered = stack.evaluate(raw[:, block], valid[:, block], fs=fs,
-                                              records=p.record_ids[block], check=token.check)
+                                              records=p.record_ids[block], check=token.check,profile=p)
                     data[:, block] = filtered
                     processed_valid[:, block] = np.isfinite(filtered)
                     if progress:
                         progress(end, 2 * nt)
             elif not airborne:
                 data = stack.evaluate(raw, valid, fs=fs, records=p.record_ids, check=token.check,
-                                      progress=(lambda i,n: progress(i,2*n)) if progress else None)
+                                      progress=(lambda i,n: progress(i,2*n)) if progress else None,
+                                      profile=p)
         token.check()
+        if suffix in (".txt", ".sgy"):
+            if data is None:
+                data, text_valid = raw, valid
+            else:
+                text_valid = processed_valid if airborne else np.isfinite(data)
+            if suffix == ".sgy":
+                from .radar_segy import write_radar_segy
+                write_radar_segy(q, p, data, text_valid, info, source_crs, token, progress)
+            else:
+                _radar_text(q, p, data, text_valid, info, source_crs, token, progress)
+            return
         if suffix == ".npz":
             arrays = dict(original=raw, valid=valid, record_id=p.record_ids,
                           time_ns=instrument_time(p))
@@ -117,7 +176,7 @@ def export_radar(p, path, *, stack=None, palette="Grayscale", levels=None, inver
             c = p.coordinates
             if c is not None:
                 arrays.update(x=c.x, y=c.y, horizontal_valid=c.horizontal_valid)
-                info.update(source_crs=c.crs, x_unit=c.x_unit, y_unit=c.y_unit)
+                info.update(source_crs=c.crs or source_crs, x_unit=c.x_unit, y_unit=c.y_unit)
                 if c.z is not None:
                     arrays.update(z=c.z)
                     if p.modality is Modality.AIRBORNE:
@@ -149,9 +208,11 @@ def export_radar(p, path, *, stack=None, palette="Grayscale", levels=None, inver
                     token.check()
                     end = min(start + width, nt)
                     block = slice(start, end)
-                    if info["filtered"]:
+                    if data is not None:
+                        values = data[:, block]
+                    elif info["filtered"]:
                         values = stack.evaluate(raw[:, block], valid[:, block], fs=fs,
-                                                records=p.record_ids[block], check=token.check)
+                                                records=p.record_ids[block], check=token.check,profile=p)
                     else:
                         values = np.where(valid[:, block], raw[:, block], np.nan)
                     pixels[:, block] = rgba(values, palette, levels, inverse=inverse)

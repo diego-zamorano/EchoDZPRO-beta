@@ -91,30 +91,31 @@ def test_airborne_processing_menu_and_undo(qtbot, tmp_path, monkeypatch):
     window.attach_project(project)
     panel = window.processing_panel
     assert panel.menu.isEnabled()
-    actions = {action.text(): action for action in panel.radar_actions if action.isVisible()}
-    assert set(actions) == radar.AIRBORNE_OPERATIONS
-    assert all(not action.isVisible() for action in panel.seismic_actions)
-    assert not panel.spatial_menu.menuAction().isVisible()
+    actions = {action.data(): action for action in panel.radar_actions if action.isVisible()}
+    assert set(actions) == radar.AIRBORNE_OPERATIONS - radar.SUPERSEDED
+    assert all(action.isVisible() == (action in panel.segmented_actions.values()) for action in panel.seismic_actions)
+    assert panel.spatial_menu.menuAction().isVisible()
+    assert panel.radar_spatial_note.isVisible() and not panel.radar_spatial_note.isEnabled()
 
     def check_fields(parent, op, fields, note, validate, **kwargs):
-        assert op == radar.BAND and [field[1] for field in fields[:2]] == [0, 0]
+        assert op == Operation.RADAR_SHARED_FFT_BP and [field[1] for field in fields[:2]] == [0, 0]
         assert "200 MHz" in note
-        with pytest.raises(ValueError, match="MHz"):
+        with pytest.raises(ValueError, match="FFT band"):
             validate((0, 0, 0))
 
     with monkeypatch.context() as patch:
         patch.setattr(qt_processing, "parameters", check_fields)
-        actions[radar.BAND].trigger()
+        actions[Operation.RADAR_SHARED_FFT_BP].trigger()
 
-    actions[radar.DC].trigger()
+    actions[Operation.RADAR_SHARED_DC].trigger()
     history = project.processing_history()
-    assert [layer.operation for layer in history.current.layers] == [radar.DC]
+    assert [layer.operation for layer in history.current.layers] == [Operation.RADAR_SHARED_DC]
     original = panel.widget.item(panel.widget.count() - 1)
     assert panel.widget.itemWidget(original).findChild(qt_processing.QLabel).text() == "ORIGINAL"
     panel.command("undo")
     assert not history.current.layers
     panel.command("redo")
-    assert [layer.operation for layer in history.current.layers] == [radar.DC]
+    assert [layer.operation for layer in history.current.layers] == [Operation.RADAR_SHARED_DC]
 
     before = history.current
     def cancel(*args):
@@ -124,3 +125,21 @@ def test_airborne_processing_menu_and_undo(qtbot, tmp_path, monkeypatch):
     assert not panel.command(lambda stack: stack.add(radar.DC, ()))
     assert history.current is before
     assert "cancelled" in window.statusBar().currentMessage()
+
+
+@pytest.mark.parametrize('op', [radar.ENERGY_DECAY, radar.SHARED_GAIN])
+def test_airborne_gain_dialog_discloses_stored_time_origin(qtbot, tmp_path, monkeypatch, op):
+    from echodzpro.projects.model import Entry, Project
+    from echodzpro.ui import qt_processing
+    from echodzpro.ui.main import MainWindow
+    from echodzpro.filter_examples import Op
+    from echodzpro.filter_guide import GUIDE
+    profile=airborne(np.arange(24).reshape(8,3))
+    window=MainWindow(); qtbot.addWidget(window, before_close_func=lambda w:setattr(w,'_dirty',False))
+    window.attach_project(Project([Entry.create('air',tmp_path/'test.ad1.bin',profile)]))
+    seen=[]
+    def capture(parent, title, fields, note, validate, **kwargs): seen.append(note)
+    monkeypatch.setattr(qt_processing,'parameters',capture)
+    window.processing_panel.filter_values(op)
+    assert seen and 'first stored sample' in seen[0] and 'delays are not applied' in seen[0]
+    assert 'first stored sample' in GUIDE[Op(op)] and 'delays' in GUIDE[Op(op)]

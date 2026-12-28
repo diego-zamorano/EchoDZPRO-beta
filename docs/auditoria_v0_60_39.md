@@ -1,0 +1,11 @@
+# v0.60.39 — Varias mediciones 3D
+
+El visor conserva hasta 200 mediciones completas simultáneas, con líneas y etiquetas visibles. El botón Clear measurements las elimina del visor actual. Cambiar la exageración redibuja las líneas sin alterar las distancias métricas; las acciones que pueden invalidar el marco de referencia siguen limpiando las mediciones. La exportación de escena incorpora cada medida como línea y etiqueta de solo lectura, con sus referencias y procedencia. No recupera herramientas de medición editables.
+
+Antes de implementar esta mejora, una batería de referencia registró 22 aprobaciones y una falla: una prueba antigua aún esperaba que la medida se borrara al cambiar la exageración, comportamiento modificado en v0.60.38. Se actualizó esa expectativa para comprobar distancia y posición de la línea. Después pasaron 24 pruebas de medición, cortinas y exportación, incluidas dos mediciones, cambio de escala, borrado y lectura de vuelta del archivo.
+
+Una batería adicional tuvo 46 aprobaciones y una falla en una prueba de selección de trazas: la nueva distribución de controles hizo que varios puntos quedaran dentro de un píxel y el selector rechazó la ambigüedad. Se ajustó la prueba para acercar la vista sin modificar el criterio del selector. La repetición de selección, medición, cortinas y exportación registró 32 aprobaciones y la prueba de selección se repitió una vez más con éxito. La primera batería no fue limpia; las pruebas fallidas se corrigieron y repitieron por separado. Pyqtgraph emitió una advertencia de desconexión al terminar la batería adicional.
+
+Los controles de medición y selección se dispusieron en una fila propia para evitar comprimir horizontalmente la vista. Tras el cambio volvieron a pasar 32 pruebas de selección, medición, cortinas y exportación. La compilación anterior a este ajuste no se distribuyó.
+
+La compilación portable final pasó la verificación Windows, el diagnóstico gráfico sintético y la prueba de comunicación del proceso 3D. Las mediciones múltiples se probaron con Qt y VTK desde el código fuente; no se probaron manualmente en el portable ni en otro equipo. El diagnóstico no valida la presentación del compositor de escritorio.

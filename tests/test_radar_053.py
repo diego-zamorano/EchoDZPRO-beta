@@ -1,4 +1,7 @@
 from dataclasses import replace
+import hashlib
+import os
+from pathlib import Path
 import numpy as np
 import pytest
 
@@ -10,10 +13,12 @@ from echodzpro.readers.rsd_project import import_recording, reopen_rsd
 from echodzpro.ui.viewer import geometry
 
 
-def radar(tmp_path, dt=12.5):
+def radar(tmp_path, dt=12.5, *, record_gap=False):
     path = tmp_path / "radar.txt"
     with path.open("wb") as f:
         for j in range(31):
+            if j == 10 and record_gap:
+                f.write(b"TRAZA rejected\n")
             a = np.zeros(10 if j == 15 else 64, dtype=">i4")
             if j != 15:
                 a[20 + round(2*np.sin(np.pi*j/30))] = -800
@@ -61,6 +66,48 @@ def test_radar_band(tmp_path,dt):
         assert value.provenance == (Provenance.MANUAL if j in (0,30) else Provenance.SMART)
 
 
+def test_processed_radar_anchor_must_remain_visible(tmp_path):
+    from echodzpro.picking.unified import radar_smart
+    p = radar(tmp_path).entries[0].profile
+    def masked_columns(columns):
+        block = p.amplitudes[:, columns].copy()
+        block[20, 0] = np.nan
+        return block
+    with pytest.raises(ValueError, match="visible in the processed radar"):
+        radar_smart(p, [(0, 20), (30, 20)], read_columns=masked_columns)
+
+
+def test_cipreses_tracks_manual_reflector():
+    from echodzpro.picking.unified import radar_smart
+    source = os.getenv("ECHODZPRO_GPR_TXT")
+    if not source:
+        pytest.skip("Requires the original Cipreses A1 TXT")
+    source = Path(source)
+    reference = source.with_name(source.stem + "_P1.epick")
+    if not reference.is_file():
+        pytest.skip("Requires the manual Cipreses A1 picking")
+    before = {path: hashlib.sha256(path.read_bytes()).hexdigest()
+              for path in (source, reference)}
+    profile = import_recording(source, dat_options={"samples": 1024, "dt_ns": 12.5}).project.entries[0].profile
+    manual = load_picking(profile, reference).project(1)[0]
+    rows = np.flatnonzero(np.isfinite(manual))
+    assert len(rows) == 626
+    for count in (2, 3):
+        selected = rows[np.linspace(0, len(rows) - 1, count).astype(int)]
+        anchors = [(int(j), int(round(manual[j] / 12.5))) for j in selected]
+        result = radar_smart(profile, anchors)
+        assert tuple(k for k, _ in result) == tuple(profile.key_at(int(j)) for j in rows)
+        values = np.array([pick.value if pick is not None else np.nan for _, pick in result])
+        for j, sample in anchors:
+            assert values[j - rows[0]] == sample * 12.5
+        assert np.isfinite(values).mean() > .97
+        error = np.abs(values - manual[rows])
+        assert np.nanmedian(error) < 12.5
+        assert np.nanpercentile(error, 90) < 30.
+        assert np.nanmax(np.abs(np.diff(values))) < 65.
+    assert all(hashlib.sha256(path.read_bytes()).hexdigest() == digest for path, digest in before.items())
+
+
 def test_radar_preview(tmp_path,qtbot):
     from echodzpro.ui.main import MainWindow
     from PySide6.QtCore import Qt
@@ -68,7 +115,7 @@ def test_radar_preview(tmp_path,qtbot):
     qtbot.addWidget(w,before_close_func=lambda widget:setattr(widget,"_dirty",False))
     w.track_plot.set_provider("none")
     w.show()
-    w.attach_project(radar(tmp_path))
+    w.attach_project(radar(tmp_path, record_gap=True))
     tool = w.plot.picking_tool
     assert w.actions["pick_smart"].isEnabled() and not w.actions["pick_auto"].isEnabled()
     tool.start("smart")
@@ -77,12 +124,17 @@ def test_radar_preview(tmp_path,qtbot):
         tool.select(g.x.origin+j*g.x.step,250.)
     assert tool.pending is None
     qtbot.keyClick(w.plot,Qt.Key_Return)
+    qtbot.waitUntil(lambda: not tool.busy)
     assert tool.pending and tool.bands[0].isVisible()
-    assert tool.bands[0].path().boundingRect().height() == 200
+    assert tool.bands[0].path().boundingRect().height() == 63 * 12.5
+    preview_links = tool.preview.opts["connect"]
+    assert preview_links[8] and not preview_links[9] and preview_links[10]
     assert not w.session.active.catalog.get(1).picks
     qtbot.keyClick(w.plot,Qt.Key_Return)
     assert len(w.session.active.catalog.get(1).picks) == 30
     assert np.isnan(tool.curves[1].getData()[1][15])
+    saved_links = tool.curves[1].opts["connect"]
+    assert saved_links[8] and not saved_links[9] and saved_links[10]
     w.actions["undo"].trigger()
     assert not w.session.active.catalog.get(1).picks
     w.actions["redo"].trigger()

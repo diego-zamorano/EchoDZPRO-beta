@@ -59,11 +59,12 @@ def _sample(x, q, width=None, cache=None):
 
 def migrate(data, dt, stations, segments, *, velocity, aperture, method,
             model, offset, angle=None, antialias=False, targets=None,
-            rows=None, progress=None, origin=0.):
+            rows=None, progress=None, origin=0., radar=False, allow_negative_origin=False):
     """Return a compact rows x targets image without cropping input support.
 
     model: zero, absolute (source-receiver TWT), relative (direct arrival removed).
-    velocity: scalar or local velocity for each output station, in m/s.
+    velocity: scalar or local velocity for each output station. For radar,
+    times are in ns and velocity is in m/ns; otherwise use s and m/s.
     Segment zero and isolated stations retain their original samples.
     """
     a = np.asarray(data)
@@ -78,8 +79,10 @@ def migrate(data, dt, stations, segments, *, velocity, aperture, method,
     speed = np.asarray(velocity, dtype=float)
     if speed.ndim == 0:
         speed = np.broadcast_to(speed, (nt,))
-    if speed.shape != (nt,) or not np.all((speed >= 500) & (speed <= 6000)):
-        raise ValueError("Seismic velocity must be 500-6000 m/s.")
+    valid_speed = (speed > 0) & (speed <= .299792458) if radar else (speed >= 500) & (speed <= 6000)
+    if speed.shape != (nt,) or not valid_speed.all():
+        raise ValueError("Radar velocity must be positive and no greater than 0.299792458 m/ns."
+                         if radar else "Seismic velocity must be 500-6000 m/s.")
     if (not np.isfinite([dt, aperture, offset]).all() or dt <= 0 or aperture <= 0
             or offset < 0 or (angle is not None and not 1 <= angle <= 89)):
         raise ValueError("Check interval, half-aperture, offset and opening angle.")
@@ -104,7 +107,12 @@ def migrate(data, dt, stations, segments, *, velocity, aperture, method,
 
     cols = indices(targets, nt)
     rows = indices(rows, ns)
-    if not np.isfinite(origin) or origin < 0:raise ValueError("Invalid time origin.")
+    if not isinstance(allow_negative_origin,(bool,np.bool_)):
+        raise ValueError("Invalid negative time policy.")
+    if not np.isfinite(origin) or (origin < 0 and not radar and not allow_negative_origin):raise ValueError("Invalid time origin.")
+    if allow_negative_origin and not radar and origin < 0:
+        a=np.array(a,dtype=float,copy=True)
+        a[origin+np.arange(ns)*dt<0,:]=np.nan
     time = origin + rows*dt
     result = np.full((len(rows), len(cols)), np.nan, dtype=np.float32)
     edges = np.r_[0, np.flatnonzero(seg[:-1] != seg[1:])+1, nt]
@@ -174,6 +182,10 @@ def migrate(data, dt, stations, segments, *, velocity, aperture, method,
                     rel = abs(d)/np.maximum(radius, eps)
                     taper = .5*(1+np.cos(np.pi*np.clip((rel-.8)/.2, 0., 1.)))
                     w = cells[i]*taper*ob/np.sqrt(np.maximum(minimum, (r1+r2)/2))
+                elif radar:
+                    # Approximate spatial integration on irregular stations.
+                    # Replicate traces at a fix share that station's weight.
+                    w = np.full(len(time), cells[i])
                 else:
                     w = np.ones(len(time))
                 ok = np.isfinite(values) & (abs(d) <= radius) & (w > 0)
@@ -184,6 +196,8 @@ def migrate(data, dt, stations, segments, *, velocity, aperture, method,
             done += 1
     if np.isinf(result).any():
         raise ValueError("Migration overflow.")
+    if radar or allow_negative_origin:
+        result[time < 0] = np.nan
     if progress:
         progress(1.)
     return result
@@ -194,25 +208,143 @@ FIELDS = ("Velocity (m/s)", "Half-aperture (m)", "Max station gap (m)",
           "Model", "Offset (m)", "Angle (degrees, 0 = fixed)",
           "Anti-alias", "Nominal spacing (m, 0 = measured)")
 EXPERIMENTAL = "Experimental diffraction stack"
-PARAMS = {KIRCHHOFF: FIELDS, STACK: FIELDS, EXPERIMENTAL: FIELDS}
-METHODS = {KIRCHHOFF: "kirchhoff", STACK: "stack", EXPERIMENTAL: "experimental"}
+SIGNED_KIRCHHOFF = "SEG-Y signed-time Kirchhoff migration"
+SIGNED_STACK = "SEG-Y signed-time diffraction sum"
+SIGNED_OPERATIONS = (SIGNED_KIRCHHOFF,SIGNED_STACK)
+GPR_STACK = "GPR diffraction migration"
+GPR_KIRCHHOFF = "GPR Kirchhoff migration"
+GPR_FIELDS = ("EM velocity (m/ns)", "System delay (ns)", "Antenna separation (m)",
+              "Half-aperture (m)", "Max station gap (m)", "Nominal spacing (m, 0 = measured)",
+              "Geographic EPSG (0 = native)")
+GPR_KIRCHHOFF_FIELDS = GPR_FIELDS + ("Angle (degrees, 0 = fixed)", "Anti-alias")
+GPR_OPERATIONS = (GPR_STACK, GPR_KIRCHHOFF)
+PARAMS = {KIRCHHOFF: FIELDS, STACK: FIELDS, EXPERIMENTAL: FIELDS,
+          SIGNED_KIRCHHOFF:FIELDS+("Coordinate reference (internal)",), SIGNED_STACK:FIELDS+("Coordinate reference (internal)",),
+          GPR_STACK: GPR_FIELDS, GPR_KIRCHHOFF: GPR_KIRCHHOFF_FIELDS}
+METHODS = {KIRCHHOFF: "kirchhoff", STACK: "stack", EXPERIMENTAL: "experimental", SIGNED_KIRCHHOFF:"kirchhoff", SIGNED_STACK:"stack"}
 MODELS = ("zero", "absolute", "relative")
 
 
-def geometry(profile, params):
+def gpr_geometry(profile, params):
+    from .distances import cumulative_distance
+    from .domain import AxisKind, Modality
+    if profile.modality is not Modality.GPR:
+        raise ValueError("GPR diffraction migration requires ground radar.")
+    if len(params) not in (7, 9):
+        raise ValueError("Invalid GPR migration parameters.")
+    v, delay, offset, aperture, gap, spacing, epsg = params[:7]
+    if len(params) == 9:
+        angle, antialias = params[7:]
+        if (angle and not 1 <= angle <= 89) or antialias not in (0, 1):
+            raise ValueError("Angle must be 0 or 1–89 degrees; anti-alias must be 0 or 1.")
+    if (not np.isfinite(params).all() or not 0 < v <= .299792458 or offset < 0
+            or aperture <= 0 or gap <= 0 or not 0 <= spacing <= gap):
+        raise ValueError("Check the EM velocity, antenna spacing, aperture and GPS gap limit.")
+    axis = next((a for a in profile.sample_axes if a.kind is AxisKind.TWO_WAY_TIME), None)
+    if axis is None or axis.unit != "ns":
+        raise ValueError("GPR migration requires a native two-way time axis in ns.")
+    dt = np.diff(axis.values.astype(float))
+    if not len(dt) or not np.isfinite(dt).all() or dt[0] <= 0 or not np.allclose(dt, dt[0], atol=0.):
+        raise ValueError("GPR migration requires a uniform increasing sample interval.")
+    if axis.values[-1] - delay <= offset / v:
+        raise ValueError("System delay and antenna separation leave no usable two-way travel time.")
+    ns, nt = profile.shape
+    if ns * nt > 16_000_000:
+        raise ValueError("The GPR migration grid exceeds the 16-million-sample budget.")
+    source_crs = None
+    if epsg:
+        from pyproj import CRS
+        if not 1 <= epsg <= 999999 or epsg != int(epsg):
+            raise ValueError("Provide a positive integer geographic EPSG code, or 0 for native.")
+        try:
+            source_crs = CRS.from_epsg(int(epsg))
+        except (ValueError, RuntimeError) as exc:
+            raise ValueError("Unknown geographic EPSG code.") from exc
+        c = profile.coordinates
+        if not source_crs.is_geographic or c is None or (c.x_unit, c.y_unit) != ("deg", "deg"):
+            raise ValueError("A geographic EPSG override requires longitude and latitude in degrees.")
+    distance, note = cumulative_distance(profile, source_crs=source_crs)
+    if spacing:
+        x = np.arange(nt) * spacing
+    elif distance is not None:
+        x = distance
+    else:
+        raise ValueError(note + ". Supply a verified nominal spacing or a calibrated track.")
+    if not np.isfinite(x).all():
+        raise ValueError("GPR station positions must be finite.")
+    breaks = (np.diff(x) > gap) | (np.abs(np.diff(profile.record_ids)) != 1)
+    if distance is not None:
+        breaks |= np.diff(distance) > gap
+    elif profile.coordinates is not None and profile.coordinates.horizontal_valid.any():
+        # Nominal geometry never joins across a marked navigation gap.
+        good = profile.coordinates.horizontal_valid
+        breaks |= ~good[:-1] | ~good[1:]
+    segments = np.r_[1, 1 + np.cumsum(breaks)]
+    edges = np.r_[0, np.flatnonzero(breaks) + 1, nt]
+    usable = [(a, b) for a, b in zip(edges, edges[1:])
+              if b-a >= 3 and x[b-1]-x[a] > 1e-6]
+    if not usable:
+        raise ValueError("GPR migration needs three located records with nonzero extent in a segment.")
+    neighbours = 0
+    for a, b in usable:
+        stations = x[a:b]
+        neighbours += int(np.sum(np.searchsorted(stations, stations + aperture, side="right")
+                                 - np.searchsorted(stations, stations - aperture)))
+    if neighbours * ns > 128_000_000:
+        raise ValueError("The GPR migration aperture exceeds the work budget. Reduce the half-aperture.")
+    return x, segments, float(dt[0]), float(axis.values[0]) - delay
+
+
+def gpr_migration(data, profile, params, *, method="stack", check=None, progress=None):
+    """Migrate GPR using a constant-speed common-offset flat-datum model.
+
+    Kirchhoff applies a Nyquist-normalized sqrt(i omega) half-derivative and
+    a normalized station-cell * taper * obliquity / sqrt(mean range) weight.
+    It is an imaging approximation, not absolute-amplitude calibration or a
+    full electromagnetic vector-wave solution.
+    """
+    if method not in ("stack", "kirchhoff") or len(params) != (9 if method == "kirchhoff" else 7):
+        raise ValueError("Invalid GPR migration method or parameters.")
+    x, segments, dt, origin = gpr_geometry(profile, params)
+    v, _, offset, aperture, *_ = params
+    angle, antialias = (params[7], bool(params[8])) if method == "kirchhoff" else (0, False)
+    def report(fraction):
+        if check:
+            check()
+        if progress:
+            progress(fraction)
+    return migrate(data, dt, x, segments, velocity=v, aperture=aperture, method=method,
+                   model="absolute" if offset else "zero", offset=offset, origin=origin,
+                   angle=angle or None, antialias=antialias, radar=True, progress=report)
+
+
+def geometry(profile, params, *, signed=False):
     from .distances import cumulative_distance
     from .filters1d import sample_rate
     from .domain import AxisKind
     fs = sample_rate(profile)
     axis = next(a for a in profile.sample_axes if a.kind == AxisKind.TWO_WAY_TIME)
     t0 = axis.values[0]*{"s":1, "ms":1e-3, "us":1e-6, "ns":1e-9}[axis.unit]
+    if signed:
+        if getattr(profile,'segy_delays_ms',None) is None or len(params)!=9:
+            raise ValueError('Signed-time migration requires SEG-Y trace timing.')
+        epsg=params[8]
+        if isinstance(epsg,bool) or int(epsg)!=epsg or epsg<0 or (epsg==0 and not params[7]):
+            raise ValueError('Specify a coordinate reference or nominal spacing.')
+        if epsg==0 and profile.coordinates is not None and profile.coordinates.horizontal_valid.any():
+            raise ValueError('A coordinate reference is required when navigation exists, even with nominal spacing.')
+        params=params[:8]
     v, aperture, gap, model, offset, angle, aa, spacing = params
     if (not np.isfinite(params).all() or not 500 <= v <= 6000 or aperture <= 0
             or gap <= 0 or model not in (0, 1, 2) or offset < 0 or (model == 0 and offset)
             or (angle and not 1 <= angle <= 89) or aa not in (0, 1)
-            or spacing < 0 or spacing > gap or t0 < 0):
+            or spacing < 0 or spacing > gap or (t0 < 0 and not signed)):
         raise ValueError("Check velocity, geometry, nonnegative TWT and migration options.")
-    distance, note = cumulative_distance(profile)
+    if signed and epsg:
+        from .gains import profile_distance
+        distance=profile_distance(profile,f'EPSG:{int(epsg)}');note='Referenced distance'
+    else:
+        distance, note = cumulative_distance(profile)
     n = profile.shape[1]
     if spacing:
         x = np.arange(n)*spacing
@@ -223,6 +355,11 @@ def geometry(profile, params):
     breaks = (np.diff(x) > gap) | (np.abs(np.diff(np.asarray(profile.record_ids, dtype=np.int64))) != 1)
     if distance is not None:
         breaks |= np.diff(distance) > gap
+    elif profile.coordinates is not None and profile.coordinates.horizontal_valid.any():
+        # Even with nominal station spacing, do not integrate across known
+        # navigation gaps: their actual path and length remain unknown.
+        good = profile.coordinates.horizontal_valid
+        breaks |= ~good[:-1] | ~good[1:]
     seg = np.r_[1, 1+np.cumsum(breaks)]
     edges = np.r_[0, np.flatnonzero(breaks)+1, n]
     if not any(j-i >= 3 and x[j-1]-x[i] > 1e-6 for i, j in zip(edges, edges[1:])):
@@ -230,14 +367,37 @@ def geometry(profile, params):
     return x, seg, 1/fs, t0
 
 
-def migrated_grid(stack, index, profile, si, ti, progress=None, *, return_mask=False):
+def _block_bounds(x, aperture, start, end):
+    lo = np.maximum(0, np.searchsorted(x, x[start] - aperture) - 2)
+    hi = np.minimum(len(x), np.searchsorted(x, x[end] + aperture, side="right") + 2)
+    lo = np.searchsorted(x, x[lo])
+    hi = np.searchsorted(x, x[hi - 1], side="right")
+    lo = np.where(lo > 0, np.searchsorted(x, x[np.maximum(lo - 1, 0)]), lo)
+    hi = np.where(hi < len(x), np.searchsorted(x, x[np.minimum(hi, len(x) - 1)], side="right"), hi)
+    return lo, hi
+
+
+def validate_block_budget(profile, params):
+    x, _, _, _ = geometry(profile, params,signed=len(params)==9)
+    limit = max(1, 2000000 // profile.shape[0])
+    starts = np.arange(len(x))
+    ends = np.minimum(len(x) - 1, starts + min(96, limit) - 1)
+    lo, hi = _block_bounds(x, params[1], starts, ends)
+    if np.any(hi - lo > 4 * limit):
+        raise ValueError("Aperture exceeds the migration block memory budget.")
+
+
+def migrated_grid(stack, index, profile, si, ti, progress=None, *, return_mask=False, check=None):
     """Evaluate upstream layers on full input aperture, even for sparse views."""
+    if check:
+        check()
     from .processing import Stack
     from .spatial import grid
     layer = stack.layers[index]
     prefix = Stack(stack.layers[:index], stack.next_id)
-    v, aperture, gap, model, offset, angle, aa, spacing = layer.value
-    x, seg, dt, t0 = geometry(profile, layer.value)
+    signed=layer.operation in SIGNED_OPERATIONS
+    v, aperture, gap, model, offset, angle, aa, spacing = layer.value[:8]
+    x, seg, dt, t0 = geometry(profile, layer.value,signed=signed)
     ns, nt = profile.shape
     ti = np.asarray(ti, dtype=int)
     out = np.empty((len(si),len(ti)))
@@ -252,31 +412,29 @@ def migrated_grid(stack, index, profile, si, ti, progress=None, *, return_mask=F
     limit = max(1, 2000000//ns)
     first = 0
     while first < len(ti):
+        if check:
+            check()
         start = ti[order[first]]
         last = first+1
         while last < len(ti) and ti[order[last]]-start < min(96,limit):
             last += 1
         pos = order[first:last]
         targets = ti[pos]
-        lo = np.searchsorted(x, x[start]-aperture)
-        hi = np.searchsorted(x, x[targets[-1]]+aperture, side="right")
-        # Keep enough context to distinguish isolated from normal segments.
-        lo, hi = max(0,lo-2), min(nt,hi+2)
-        # Include complete duplicate groups and their immediate neighbours.
-        lo = np.searchsorted(x, x[lo])
-        hi = np.searchsorted(x, x[hi-1], side="right")
-        if lo:lo = np.searchsorted(x, x[lo-1])
-        if hi < nt:hi = np.searchsorted(x, x[hi], side="right")
+        # Keep context for isolated segments and complete duplicate groups.
+        lo, hi = _block_bounds(x, aperture, start, targets[-1])
         if hi-lo > 4*limit:
             raise ValueError("Aperture exceeds the migration block memory budget.")
-        data = grid(prefix, profile, np.arange(ns), np.arange(lo,hi))
+        data = grid(prefix, profile, np.arange(ns), np.arange(lo,hi), check=check)
         def report(frac):
-            progress((first+frac*len(pos))/len(ti))
+            if check:
+                check()
+            if progress:
+                progress((first+frac*len(pos))/len(ti))
         out[:,pos] = migrate(data,dt,x[lo:hi],seg[lo:hi],velocity=v,
             aperture=aperture, method=METHODS[layer.operation],
             model=MODELS[int(model)], offset=offset, angle=angle or None,
-            antialias=bool(aa), rows=si, targets=targets-lo, origin=t0,
-            progress=report if progress else None)
+            antialias=bool(aa), rows=si, targets=targets-lo, origin=t0,allow_negative_origin=signed,
+            progress=report if progress or check else None)
         if mute:
             radius=int(mute.value[1])
             sl=slice(max(0,start-radius),min(nt,targets[-1]+radius+1))
@@ -285,6 +443,13 @@ def migrated_grid(stack, index, profile, si, ti, progress=None, *, return_mask=F
             protected[:,pos]=bad[np.ix_(si,targets-sl.start)]
         first = last
     if protected is not None:out[protected & np.isfinite(out)]=0.
+    if layer.trace_range is not None:
+        # Migrate the full physical aperture, then retain only requested output
+        # traces. Outside that interval the preceding recipe is unchanged.
+        layer.trace_range.validate_source(profile)
+        chosen=layer.trace_range.mask(profile.record_ids[ti],len(ti))
+        if not chosen.all():
+            out[:,~chosen]=grid(prefix,profile,si,ti[~chosen],check=check)
     return (out,protected) if return_mask else out
 
 def scan_metrics(images):

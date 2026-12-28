@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from echodzpro.picking import PickingCatalog
 from echodzpro.domain.identity import index, text
 import sys
+from weakref import WeakSet
 
 
 def snapshot_cost(catalog):
@@ -21,10 +22,33 @@ class Change:
     before: PickingCatalog
     after: PickingCatalog
     cost: int
+    serial: int = 0
+
+class HistoryPool:
+    """Project-wide logical budget for picking snapshots, without preallocation."""
+    def __init__(self,limit=256*1024**2):
+        self.limit=index(limit,'Project picking history budget')
+        self.histories=WeakSet()
+        self.serial=0
+    def register(self,history):
+        self.histories.add(history)
+    def unregister(self,history):
+        self.histories.discard(history)
+    def plan(self,target,proposed):
+        states={h:(list(proposed),[]) if h is target else (list(h._undo),list(h._redo))
+                for h in self.histories}
+        total=sum(c.cost for undo,redo in states.values() for c in undo+redo)
+        while total>self.limit:
+            candidates=[(stack[0].serial,h,stack) for h,(undo,redo) in states.items()
+                        for stack in (undo,redo) if stack and not (h is target and stack is undo and len(stack)==1)]
+            if not candidates:raise ValueError('Project picking history exceeds its memory budget.')
+            _,_,stack=min(candidates,key=lambda item:item[0])
+            total-=stack.pop(0).cost
+        return states
 
 
 class History:
-    def __init__(self, catalog, *, max_commands=100, max_bytes=64*1024**2):
+    def __init__(self, catalog, *, max_commands=100, max_bytes=64*1024**2, pool=None):
         if not isinstance(catalog, PickingCatalog):
             raise TypeError("Expected PickingCatalog.")
         self._current = catalog
@@ -33,6 +57,8 @@ class History:
         self._undo = []
         self._redo = []
         self._busy = False
+        self._pool=pool
+        if pool is not None:pool.register(self)
 
     @property
     def current(self): return self._current
@@ -84,7 +110,8 @@ class History:
             if after is before:
                 return before
             cost = snapshot_cost(before) + snapshot_cost(after) + sys.getsizeof(label)
-            entry = Change(label, before, after, cost)
+            if self._pool is not None:self._pool.serial+=1
+            entry = Change(label, before, after, cost,0 if self._pool is None else self._pool.serial)
             # Calculate all changes before publishing. Oversized commands are
             # rejected, not silently committed without an undo entry.
             if not self._max_commands or cost > self._max_bytes:
@@ -95,7 +122,13 @@ class History:
             while len(undo)-first > self._max_commands or total > self._max_bytes:
                 total -= undo[first].cost
                 first += 1
-            self._undo, self._redo, self._current = undo[first:], [], after
+            undo=undo[first:]
+            if self._pool is not None:
+                states=self._pool.plan(self,undo)
+                for history,(undos,redos) in states.items():
+                    history._undo,history._redo=undos,redos
+            else:self._undo,self._redo=undo,[]
+            self._current=after
             return after
         finally:
             self._busy = False

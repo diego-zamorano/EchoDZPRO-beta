@@ -1,5 +1,6 @@
 """Example-guided seismic tracking following SonarDZPRO smartTrack288."""
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from scipy.signal import detrend, savgol_filter
 
 
@@ -30,7 +31,7 @@ def smooth(values,ids,times,limit,window):
     return np.clip(result,0,limit)
 
 
-def track(samples,dt,ids,times,window=21,threshold=.30):
+def track(samples,dt,ids,times,window=21,threshold=.30,*,check=None):
     ns,nt=samples.shape
     stride=max(1,int(np.ceil(.5/dt)),int(np.ceil(ns*nt/12e6)))
     rows=np.arange(0,ns,stride)
@@ -42,6 +43,7 @@ def track(samples,dt,ids,times,window=21,threshold=.30):
     freq=np.fft.rfftfreq(size,1/fs)
     power=np.zeros_like(freq)
     for col,t in zip(ids,times):
+        if check is not None:check()
         center=rounded(t/dt)
         signal=np.nan_to_num(samples[max(0,center-rounded(2/dt)):center+rounded(12/dt),col].astype(float))
         if len(signal)<4 or not signal.any():continue
@@ -81,6 +83,7 @@ def track(samples,dt,ids,times,window=21,threshold=.30):
     rms=np.empty(nt)
     chunk=max(1,min(64,1500000//ns))
     for first in range(0,nt,chunk):
+        if check is not None:check()
         cols=slice(first,first+chunk)
         y=filtered(cols)
         rms[cols]=np.sqrt(np.mean(y*y,axis=0))
@@ -124,6 +127,7 @@ def track(samples,dt,ids,times,window=21,threshold=.30):
         value=np.full(len(rows),-np.inf,np.float32)
         value[seeds[i]]=0
         for j in range(start+1,end+1):
+            if check is not None:check()
             best=np.full_like(value,-np.inf)
             for jump,cost in zip(jumps,penalties):
                 lo=max(0,-jump)
@@ -145,3 +149,102 @@ def track(samples,dt,ids,times,window=21,threshold=.30):
     good=np.flatnonzero(~weak)
     values[weak]=np.interp(np.flatnonzero(weak),good,values[good])
     return smooth(values,ids,times,limit,window),weak
+
+
+def align_waveform(samples, dt, ids, times, values, weak, radius_ms, window, *, check=None):
+    """Align the coarse energy path to the waveform phase chosen at the anchors."""
+    ns, nt = samples.shape
+    half_width = min((ns - 1) // 2, max(2, rounded(4 / dt)))
+    radius = min(half_width, int(radius_ms / dt))
+    if radius == 0:
+        return values
+    offset_step = max(1, (half_width + 63) // 64)
+    shift_step = max(1, (radius + 31) // 32)
+    offsets = np.arange(-(half_width // offset_step), half_width // offset_step + 1) * offset_step
+    shifts = np.arange(-(radius // shift_step), radius // shift_step + 1) * shift_step
+    centers = np.rint(values / dt).astype(int)
+    seeds = np.rint(times / dt).astype(int)
+    wave = samples[np.clip(seeds[:, None] + offsets, 0, ns - 1), ids[:, None]]
+    valid_anchor = (np.isfinite(wave).all(axis=1) &
+                    (seeds >= half_width) & (seeds + half_width < ns))
+    wave = np.where(valid_anchor[:, None], wave, 0.).astype(float)
+    wave -= wave.mean(axis=1, keepdims=True)
+    norms = np.linalg.norm(wave, axis=1)
+    valid_anchor &= norms > np.finfo(float).tiny
+    wave /= np.where(valid_anchor, norms, 1.)[:, None]
+    adjustment = np.zeros(nt)
+    smooth_sigma = max(1., window / 4.)
+    for i, (start, end) in enumerate(zip(ids, ids[1:])):
+        if not (valid_anchor[i] or valid_anchor[i + 1]):
+            continue
+        count = end - start + 1
+        similarity = np.full((len(shifts), count), np.nan)
+        # Bound the 3D indexing temporary independently of the recording size.
+        chunk = max(1, min(128, 250_000 // (len(offsets) * len(shifts))))
+        for first in range(start, end + 1, chunk):
+            if check is not None:check()
+            cols = np.arange(first, min(first + chunk, end + 1))
+            rows = centers[cols, None] + shifts
+            segments = samples[np.clip(rows[:, :, None] + offsets, 0, ns - 1),
+                               cols[:, None, None]].astype(float)
+            valid = (np.isfinite(segments).all(axis=2) & (rows >= half_width) &
+                     (rows + half_width < ns) & ~weak[cols, None])
+            segments = np.where(valid[:, :, None], segments, 0.)
+            segments -= segments.mean(axis=2, keepdims=True)
+            norms = np.linalg.norm(segments, axis=2)
+            valid &= norms > np.finfo(float).tiny
+            segments /= np.where(valid, norms, 1.)[:, :, None]
+            fraction = (cols - start) / (end - start)
+            if valid_anchor[i] and valid_anchor[i + 1]:
+                template = (1 - fraction[:, None]) * wave[i] + fraction[:, None] * wave[i + 1]
+            else:
+                template = np.broadcast_to(wave[i if valid_anchor[i] else i + 1],
+                                           (len(cols), len(offsets)))
+            correlation = np.einsum("csk,ck->cs", segments, template)
+            similarity[:, cols - start] = np.where(valid, correlation, np.nan).T
+
+        # Average only measured correlations. Keep a neutral phase shift where
+        # there is insufficient support, and join each interval at its anchors.
+        valid = np.isfinite(similarity)
+        support = gaussian_filter1d(valid.astype(float), smooth_sigma, axis=1, mode="nearest")
+        total = gaussian_filter1d(np.nan_to_num(similarity), smooth_sigma, axis=1, mode="nearest")
+        scores = np.divide(total, support, out=np.full_like(total, -1.), where=support >= .5)
+        best = np.argmax(scores - .15 * (shifts[:, None] / radius)**2, axis=0)
+        pick = np.arange(count)
+        shift = np.where((scores[best, pick] >= .15) & ~weak[start:end + 1], shifts[best] * dt, 0.)
+        shift = gaussian_filter1d(shift, max(1., 1.5 * smooth_sigma), mode="nearest")
+        edge = np.minimum(pick, pick[::-1])
+        taper = .5 - .5 * np.cos(np.pi * np.minimum(1., edge / smooth_sigma))
+        adjustment[start:end + 1] = shift * taper
+
+    # A weak but measured trace can support the smooth trajectory. Actual
+    # NoData at the estimated arrival splits smoothing, even inside an interval.
+    limit = (ns - 1) * dt
+    refined = np.clip(values + adjustment, 0., limit)
+    columns = np.arange(nt)
+    arrival = refined / dt
+    lower = np.floor(arrival).astype(int)
+    upper = np.minimum(ns - 1, np.ceil(arrival).astype(int))
+    measured = np.isfinite(samples[lower, columns]) & np.isfinite(samples[upper, columns])
+    refined[~measured] = values[~measured]
+    supported = np.flatnonzero(measured)
+    path_sigma = max(1., (window - 1) / 2)
+    for run in np.split(supported, np.flatnonzero(np.diff(supported) > 1) + 1):
+        if len(run) < 5:
+            continue
+        refined[run] = gaussian_filter1d(refined[run], path_sigma, mode="nearest")
+        for i in np.flatnonzero((ids >= run[0]) & (ids <= run[-1])):
+            col = ids[i]
+            reach = 3 * path_sigma
+            left_reach = min(reach, col - ids[i - 1]) if i else reach
+            right_reach = min(reach, ids[i + 1] - col) if i + 1 < len(ids) else reach
+            left = max(run[0], col - int(np.ceil(left_reach)) + 1)
+            right = min(run[-1], col + int(np.ceil(right_reach)) - 1)
+            near = np.arange(left, right + 1)
+            taper = .5 + .5 * np.cos(np.pi * (near - col) /
+                                      np.where(near < col, left_reach, right_reach))
+            refined[near] += (times[i] - refined[col]) * taper
+    np.clip(refined, np.maximum(0., values - radius * dt),
+            np.minimum(limit, values + radius * dt), out=refined)
+    refined[ids] = times
+    return refined

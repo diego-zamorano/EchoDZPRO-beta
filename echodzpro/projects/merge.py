@@ -1,10 +1,10 @@
-"""SonarDZPRO Merge: chronological or unique directed spatial chain, no reversal.
+"""SonarDZPRO Merge: chronological or user-directed spatial chain.
 Original samples only. New SEG-Y/TXT recording plus verified interpretation archive.
 """
 from dataclasses import dataclass
 from pathlib import Path
 import datetime as dt
-import math, re, os, tempfile, struct, json
+import math, re, os, tempfile, struct, json, hashlib
 import numpy as np
 from pyproj import Transformer
 from echodzpro.domain import Modality, NativeCoordinates, Axis, AxisKind
@@ -24,16 +24,101 @@ class Plan:
     turns: tuple
     spatial_only: bool
     note: str
+    selected: tuple = ()
+    gap_counts: tuple = ()
+    output_crs: str | None = None
+    z_reference: str | None = None
+    reverse: tuple = ()
     @property
-    def count(self):return sum(e.profile.shape[1] for e in self.entries)
+    def count(self):
+        if self.selected:
+            return sum(b - a for _, a, b in self.selected) + sum(self.gap_counts)
+        return sum(e.profile.shape[1] for e in self.entries)
 
-def geographic(profile):
+    @property
+    def mixed_sample_lengths(self):
+        return len({e.profile.shape[0] for e in self.entries}) > 1
+
+    @property
+    def longest_profile(self):
+        return max((e.profile for e in self.entries), key=lambda p:p.shape[0])
+
+
+def make_ordered_plan(entries, ranges, *, gap_spacing=None, references=None, reverse=None):
+    """Use the entered order and half-open native trace intervals."""
+    entries, ranges = tuple(entries), tuple(ranges)
+    if not 2 <= len(entries) <= 500 or len({e.id for e in entries}) != len(entries):
+        raise ValueError("Select 2–500 distinct seismic profiles.")
+    if len(entries) != len(ranges):
+        raise ValueError("Each profile requires a trace interval.")
+    reverse = (False,) * len(entries) if reverse is None else tuple(reverse)
+    if len(reverse) != len(entries) or any(type(value) is not bool for value in reverse):
+        raise ValueError('Each profile requires a valid direction.')
+    axis = entries[0].profile.sample_axes[0]
+    if len(axis.values)<2 or not np.isfinite(axis.values).all():
+        raise ValueError("Merge requires a finite uniformly sampled time axis.")
+    dt=float(axis.values[1]-axis.values[0])
+    if dt<=0 or not np.allclose(np.diff(axis.values),dt,rtol=1e-10,atol=1e-9):
+        raise ValueError("Merge requires a finite uniformly sampled time axis.")
+    coords, steps, parts, resolved_crs = [], [], [], []
+    for k, (entry, (first, stop)) in enumerate(zip(entries, ranges)):
+        profile = entry.profile
+        if not 0 <= first < stop <= profile.shape[1]:
+            raise ValueError("Choose a valid interval in each selected profile.")
+        a = profile.sample_axes[0]
+        if (profile.modality is not Modality.SEISMICS or a.kind != AxisKind.TWO_WAY_TIME
+                or a.unit != "ms" or len(a.values)<2 or not np.isfinite(a.values).all()
+                or not np.isclose(a.values[0],axis.values[0],rtol=1e-10,atol=1e-9)
+                or not np.allclose(np.diff(a.values),dt,rtol=1e-10,atol=1e-9)):
+            raise ValueError("Incompatible sampling interval or start time; no resampling is performed.")
+        reference = (references or {}).get(entry.id)
+        points = geographic(profile, slice(first, stop), reference)
+        if reverse[k]: points = points[::-1].copy()
+        resolved_crs.append(reference or profile.coordinates.crs)
+        coords.append(points)
+        step = distance(points[:-1], points[1:])
+        moving = np.flatnonzero(step > 0)
+        if len(moving):
+            steps.extend(step[moving] / np.diff(np.r_[-1, moving]))
+        parts.append((k, first, stop))
+    if any(resolved_crs) and not all(resolved_crs):
+        raise ValueError("Confirm the CRS of all selected profiles before combining them.")
+    gaps = tuple(float(distance(a[-1], b[0])) for a, b in zip(coords, coords[1:]))
+    spacing = float(gap_spacing) if gap_spacing is not None else float(np.median(steps)) if steps else None
+    if any(g > 0 for g in gaps) and (spacing is None or not math.isfinite(spacing) or spacing <= 0):
+        raise ValueError("Enter a positive gap trace spacing (m).")
+    if spacing is not None and (not math.isfinite(spacing) or spacing <= 0):
+        raise ValueError("Enter a positive gap trace spacing (m).")
+    if spacing is not None and max(gaps) / spacing > 10_000_000:
+        raise ValueError("The gap spacing would produce more than ten million traces.")
+    counts = tuple(max(0, math.ceil(g / spacing - 1e-9) - 1) if g else 0 for g in gaps)
+    note = "User order and trace intervals."
+    if len({entry.profile.shape[0] for entry in entries})>1:
+        note += " Different trace lengths: missing tail samples remain NoData; SEG-Y required."
+    if spacing is not None:
+        note += f" Gap spacing: {spacing:.3g} m."
+    output_crs = "EPSG:4326" if all(resolved_crs) else None
+    from echodzpro.distances import METRES
+    vertical=set()
+    for entry,(_,first,stop) in zip(entries,parts):
+        c=entry.profile.coordinates
+        if c.z is not None and np.isfinite(c.z[first:stop]).any():
+            if c.z_unit not in METRES:
+                raise ValueError('Cannot preserve elevation: the source vertical unit is unknown or unsupported.')
+            vertical.add(c.vertical_reference)
+    z_reference = next(iter(vertical)) if len(vertical) == 1 else None
+    if vertical and z_reference is None:
+        note += " Elevations are retained in metres, but the vertical datum is unknown or differs between sources."
+    return Plan(entries, tuple(coords), (), (), gaps, (), (), False, note, tuple(parts), counts,
+                output_crs, z_reference, reverse)
+
+def geographic(profile, selection=slice(None), source_crs=None):
     c=profile.coordinates
     if c is None:raise ValueError("Merge requires complete GPS.")
-    if c.crs:
-        x,y=Transformer.from_crs(c.crs,4326,always_xy=True,allow_ballpark=False).transform(c.x,c.y,errcheck=True)
+    if source_crs or c.crs:
+        x,y=Transformer.from_crs(source_crs or c.crs,4326,always_xy=True,allow_ballpark=False).transform(c.x[selection],c.y[selection],errcheck=True)
     elif profile.source.stream=="bubbles:txt" and c.x_unit==c.y_unit=="deg":
-        x,y=c.x,c.y
+        x,y=c.x[selection],c.y[selection]
     else:raise ValueError("Merge requires a known horizontal CRS.")
     xy=np.column_stack([x,y])
     if not np.isfinite(xy).all() or np.any(abs(xy[:,0])>180) or np.any(abs(xy[:,1])>=85) or np.any(np.all(xy==0,axis=1)) or np.any(abs(np.diff(xy[:,0]))>180):
@@ -66,20 +151,22 @@ def join(a,b,ma,md,minimum):
         if any(angle(v,h)>ma for h in (va,vb) if h is not None):return None
     return d,turn
 
-def utc_values(e,token=None):
+def utc_values(e,token=None,*,allow_partial=False):
     p=e.profile;token=token or CancellationToken()
     a=next((a for a in p.trace_axes if a.kind is AxisKind.ACQUISITION_TIME and a.unit=="s"),None)
-    if a is None or not np.isfinite(a.values).all():return None
-    if p.source.stream=="bubbles:txt" and a.reference=="first retained UTC fix; repeats preserved":
+    if a is None or not np.isfinite(a.values).any() or (not allow_partial and not np.isfinite(a.values).all()):return None
+    if p.source.stream=="bubbles:txt" and a.reference and a.reference.startswith("first retained UTC fix; repeats preserved"):
+        anchor=int(np.flatnonzero(np.isfinite(a.values))[0])
+        source_record=int(p.record_ids[anchor])
         src=ByteSource(e.path)
         with src.path.open("rb") as f:
             f.readline(MAX_LINE+1);i=0
             for lo,hi,line in _lines(f,src,token):
                 if not line.strip():continue
                 i+=1
-                if i==p.record_ids[0]:
+                if i==source_record:
                     h,_=_header(line.strip(),i,lo,hi)
-                    return h.utc_seconds+a.values-a.values[0]
+                    return h.utc_seconds+a.values-a.values[anchor]
         raise ValueError("Original TXT trace not found.")
     if a.reference and "utc" in a.reference.lower() and "first retained" not in a.reference.lower() and "unknown values" not in a.reference.lower():
         return np.asarray(a.values,float)
@@ -183,8 +270,12 @@ def merged_catalog(plan,parts,profile):
             if key not in groups:groups[key]=[]
             for pk,v in h.picks.items():
                 pos=e.profile.position_of(pk)
-                if pos is not None and a<=pos<b:groups[key].append((profile.key_at(offset+pos-a),v))
-        offset+=b-a
+                if pos is not None and a<=pos<b:
+                    local = b-1-pos if plan.reverse and plan.reverse[k] else pos-a
+                    groups[key].append((profile.key_at(offset+local),v))
+        offset += b - a
+        if plan.gap_counts and k < len(plan.gap_counts):
+            offset += plan.gap_counts[k]
     for i,(key,updates) in enumerate(groups.items()):
         if i:c=c.add()
         name,color,visible,locked,_=key;id=c.active_id
@@ -211,13 +302,209 @@ def merged_annotations(plan,parts,profile,annotations):
         entry=plan.entries[k]
         marks=annotations.get(entry.id,())
         if marks:
-            result.extend(remap_marks(marks,entry.profile,profile,start,stop,destination=destination))
-        destination+=stop-start
+            mapped=remap_marks(marks,entry.profile,profile,start,stop,destination=destination)
+            if plan.reverse and plan.reverse[k]:
+                from dataclasses import replace
+                from echodzpro.ui.viewer import geometry
+                axis=geometry(profile).x
+                pivot=2*axis.origin+(2*destination+stop-start-1)*axis.step
+                mapped=tuple(replace(mark,points=tuple((float(pivot-x),y) for x,y in mark.points)) for mark in mapped)
+            result.extend(mapped)
+        destination += stop - start
+        if plan.gap_counts and k < len(plan.gap_counts):
+            destination += plan.gap_counts[k]
     return [m.dump() for m in validate_marks(result)]
+
+
+def write_ordered_merge(plan, path, *, annotations=None, confirm_units=False,
+                        token=None, progress=None, budget=1024**3):
+    """Merge through private disk-backed grids with bounded RAM scratch space."""
+    path=Path(path).absolute()
+    with tempfile.TemporaryDirectory(prefix='.echo-merge-cache-',dir=path.parent) as cache:
+        return _write_ordered_merge_cached(plan,path,annotations=annotations,
+            confirm_units=confirm_units,token=token,progress=progress,budget=budget,cache=cache)
+
+
+def _write_ordered_merge_cached(plan, path, *, annotations, confirm_units,
+                                 token, progress, budget, cache):
+    """Write selected intervals and zero-valued, explicitly invalid gap traces."""
+    from echodzpro.domain import Profile, SourceIdentity
+    from echodzpro.domain.arrays import decode_grid, grid_snapshots
+    from echodzpro.readers.seismic_extended import read_extended
+    from echodzpro.segy_export import export_segy,seismic_export_revision
+    import shutil
+
+    token = token or CancellationToken()
+    path = Path(path).absolute()
+    side = archive_path(path)
+    txt = path.suffix.lower() == ".txt"
+    if txt and (any(plan.reverse) or plan.output_crs is not None or plan.z_reference is not None or any(plan.gap_counts)
+                or plan.mixed_sample_lengths or any(e.profile.source.stream != "bubbles:txt" for e in plan.entries)
+                or any(not e.profile.valid_mask[:,a:b].all() for (k,a,b) in plan.selected for e in (plan.entries[k],))):
+        raise ValueError("Use SEG-Y to preserve gap masks and source trace identities.")
+    if not txt and path.suffix.lower() not in (".sgy", ".segy"):
+        raise ValueError("Choose TXT or SEG-Y.")
+    if any(p.exists() or p.is_symlink() for p in (path, side)):
+        raise FileExistsError("Choose a new filename.")
+    profiles = [entry.profile for entry in plan.entries]
+    if len({p.amplitude_unit for p in profiles}) > 1 and not confirm_units:
+        raise ValueError("Confirm compatible source amplitude units.")
+    count, ns = plan.count, plan.longest_profile.shape[0]
+    # The SEG-Y writer retains a packed mask and a base64/JSON copy; bound
+    # that metadata alongside per-trace scratch rather than scaling a working
+    # array to the entire output grid.
+    packed_mask=((ns+7)//8)*count if not txt else 0
+    fixed=32*1024**2 + count*4096 + ns*128 + 4*packed_mask
+    per_trace=max(1,ns*40)
+    if type(budget) is not int or budget < fixed+per_trace:
+        raise ValueError("Merged output metadata and scratch buffers exceed the remaining memory budget.")
+    block_traces=max(1,min(64,(budget-fixed)//per_trace))
+    # Working grids, immutable snapshots, verification grids and staged file.
+    # Keep an additional margin for metadata and filesystem allocation.
+    required = ns*count*32 + count*4096 + 64*1024**2
+    if shutil.disk_usage(cache).free < required:
+        raise ValueError(f"Merge requires approximately {required/1024**3:.2f} GiB of free temporary disk space on the destination drive.")
+
+    def verify(entry):
+        if ByteSource(entry.path).sha256(token=token) != entry.profile.source.sha256:
+            raise ValueError("Source changed: " + entry.path.name)
+        if entry.profile.source.stream.startswith("reflex:"):
+            from echodzpro.readers.seismic_extended import reflex_info
+            if not entry.profile.sample_axes[0].reference.endswith(reflex_info(entry.path)["header_sha"]):
+                raise ValueError("ReflexW header changed.")
+
+    amplitudes = decode_grid((ns,count),np.float32,cache); amplitudes[:]=0
+    valid = decode_grid((ns,count),bool,cache); valid[:]=False
+    xy = np.full((count, 2), np.nan)
+    z = np.full(count, np.nan)
+    utc = np.full(count, np.nan)
+    provenance, gaps = [], []
+    offset = 0
+    for k, start, stop in plan.selected:
+        entry, profile = plan.entries[k], profiles[k]
+        verify(entry)
+        end = offset + stop - start
+        reverse=bool(plan.reverse and plan.reverse[k])
+        for i in range(0, stop-start, block_traces):
+            token.check()
+            n = min(block_traces, stop-start-i)
+            sl = slice(stop-i-n,stop-i) if reverse else slice(start+i,start+i+n)
+            samples, mask = profile.amplitudes[:, sl], profile.valid_mask[:, sl]
+            if reverse: samples,mask=samples[:,::-1],mask[:,::-1]
+            data = np.where(mask, samples, 0.)
+            converted = data.astype(np.float32)
+            if not np.array_equal(data[mask], converted[mask]):
+                raise ValueError("SEG-Y Float32 would lose native amplitudes.")
+            j = offset + i
+            amplitudes[:profile.shape[0], j:j+n] = converted
+            valid[:profile.shape[0], j:j+n] = mask
+        xy[offset:end] = plan.coords[k]
+        coords = profile.coordinates
+        if coords.z is not None:
+            from echodzpro.distances import METRES
+            scale = METRES.get(coords.z_unit)
+            if scale is None and np.isfinite(coords.z[start:stop]).any():
+                raise ValueError('Cannot preserve elevation: the source vertical unit is unknown or unsupported.')
+            if scale is not None:z[offset:end] = (coords.z[start:stop][::-1] if reverse else coords.z[start:stop]) * scale
+        times = utc_values(entry, token, allow_partial=True)
+        if times is not None:
+            utc[offset:end] = (times[start:stop][::-1] if reverse else times[start:stop]) % 86400.
+        provenance.append({"source_sha256": profile.source.sha256, "stream": profile.source.stream,
+                           "filename": entry.path.name, "records": (profile.record_ids[start:stop][::-1] if reverse else profile.record_ids[start:stop]).tolist(),
+                           "direction": "reverse" if reverse else "forward",
+                           "first_output_record": offset + 1, "samples_per_trace":profile.shape[0]})
+        gap = plan.gap_counts[k] if k < len(plan.gap_counts) else 0
+        if gap:
+            gaps.append({"first_output_record": end + 1, "count": gap,
+                         "endpoint_separation_m": plan.gaps_m[k]})
+        offset = end + gap
+        if progress:progress('Preparing original traces',offset,count)
+    trace_axes = () if not np.isfinite(utc).any() else (Axis(
+        AxisKind.ACQUISITION_TIME, utc, "s", "Source UTC seconds of day; selected order, unknown values retained"),)
+    composite = hashlib.sha256(encode({"sources": provenance, "gaps": gaps,
+                                       "crs": plan.output_crs, "vertical_reference": plan.z_reference})).hexdigest()
+    frozen_amplitudes,frozen_valid=grid_snapshots(amplitudes,valid,cache,budget,token.check)
+    product = Profile(source=SourceIdentity(composite, "segy:merge-composite"),
+                      modality=Modality.SEISMICS, amplitudes=frozen_amplitudes,
+                      valid_mask=frozen_valid, record_ids=np.arange(1, count+1),
+                      sample_axes=plan.longest_profile.sample_axes, trace_axes=trace_axes,
+                      amplitude_unit=profiles[0].amplitude_unit,
+                      coordinates=NativeCoordinates(xy[:, 0], xy[:, 1], x_unit="deg", y_unit="deg",
+                                                    crs=plan.output_crs,
+                                                    z=z if np.isfinite(z).any() else None,
+                                                    z_unit="m" if np.isfinite(z).any() else None,
+                                                    vertical_reference=plan.z_reference if np.isfinite(z).any() else None))
+    with tempfile.TemporaryDirectory(prefix=".echo-merge-", dir=path.parent) as tmp:
+        stage = Path(tmp) / path.name
+        if txt:
+            from .cut_export import _write_txt
+            from echodzpro.readers.bubbles_txt import read_bubbles_txt
+            with stage.open("xb") as output:
+                for k, start, stop in plan.selected:
+                    part = Path(tmp) / f"interval-{k}.txt"
+                    _write_txt(ByteSource(plan.entries[k].path), part, profiles[k].record_ids[start:stop], token)
+                    with part.open("rb") as stream:
+                        header = stream.readline(MAX_LINE+1)
+                        if k == 0:
+                            output.write(header.rstrip(b"\r\n") + b"\n")
+                        while block := stream.read(1024**2):
+                            token.check()
+                            output.write(block)
+                    part.unlink()
+                    if progress:progress('Writing original traces',min(count,stop-start+sum(b-a for _,a,b in plan.selected[:k])),count)
+            try:
+                checked = read_bubbles_txt(stage, token=token, progress=progress, max_profile_bytes=budget, cache_directory=cache).profile
+            except ValueError as exc:
+                raise ValueError("The selected order cannot be read as Bubbles TXT. Use SEG-Y.") from exc
+        else:
+            revision=seismic_export_revision(product)
+            export_segy(product, stage, token=token, merged=True,revision=revision,
+                        progress=lambda done, total: progress("Writing merge", done, total) if progress else None)
+            checked = read_extended(stage, token=token, progress=progress, max_profile_bytes=budget, cache_directory=cache)
+        if ((not txt and not np.array_equal(checked.coordinates.x, xy[:, 0], equal_nan=True))
+                or (not txt and not np.array_equal(checked.coordinates.y, xy[:, 1], equal_nan=True))
+                or not np.array_equal(checked.record_ids, np.arange(1, count+1))):
+            raise ValueError("Merge readback differs from the selected source traces.")
+        for start in range(0,count,block_traces):
+            token.check()
+            stop=min(count,start+block_traces)
+            expected=valid[:,start:stop]
+            if (not np.array_equal(checked.valid_mask[:,start:stop],expected)
+                    or not np.array_equal(checked.amplitudes[:,start:stop][expected],amplitudes[:,start:stop][expected])):
+                raise ValueError("Merge readback differs from the selected source traces.")
+        catalog = merged_catalog(plan, plan.selected, checked)
+        payload = encode({"format": "EchoDZPRO Merge", "schema": 1, "sha256": checked.source.sha256,
+                          "fingerprint": fingerprint(checked), "metadata": None,
+                          "catalog": dump_catalog(catalog), "sources": provenance, "gaps": gaps,
+                          "annotations": merged_annotations(plan, plan.selected, checked, annotations or {}),
+                          "note": plan.note})
+        if len(payload) > MAX_MANIFEST_BYTES:
+            raise ValueError("Merge archive exceeds size limit.")
+        side_stage = Path(tmp) / side.name
+        with side_stage.open("wb") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        for entry in plan.entries:
+            verify(entry)
+        token.check()
+        os.link(side_stage, side)
+        try:
+            os.link(stage, path)
+        except BaseException:
+            if not side.is_symlink() and side.exists() and side.samefile(side_stage):
+                side.unlink()
+            raise
+    return path
 
 
 def write_merge(plan,path,*,annotations=None,start=0,stop=None,confirm_spatial=False,confirm_units=False,token=None,progress=None,budget=1024**3):
     """Write staged new file and SHA-bound archive. Never replace existing files."""
+    if plan.selected:
+        if start != 0 or stop is not None:
+            raise ValueError("Set trace intervals in the ordered merge plan.")
+        return write_ordered_merge(plan, path, annotations=annotations, confirm_units=confirm_units,
+                                   token=token, progress=progress, budget=budget)
     token=token or CancellationToken();path=Path(path).absolute();side=archive_path(path)
     parts=intervals(plan,start,stop);count=sum(b-a for _,a,b in parts)
     if plan.spatial_only and not confirm_spatial:raise ValueError("Confirm spatial-only acquisition continuity.")

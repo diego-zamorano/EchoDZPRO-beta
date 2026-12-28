@@ -1,0 +1,5 @@
+# Comprobación local del portable 0.60.72
+
+En este equipo Windows se abrió el `EchoDZPRO.exe` distribuible y se importó el archivo real `Dickson2018-11-21_17-29-46to18-20-09_cut2.txt` sin procesar. El visor 3D maximizado mostró en pantalla la cortina texturizada y su recorrido, y respondió a un arrastre de cámara. Tras cerrar y volver a solicitar el visor, se observó la misma ventana 3D reaparecer en el inventario de ventanas; no se pudo confirmar visualmente la cámara restaurada porque la ventana principal quedó delante. La sesión de prueba se cerró sin guardar cambios.
+
+También pasó el diagnóstico sintético Qt/VTK del ejecutable en AMD Radeon Graphics. Las pruebas automatizadas de este hito incluyen los cuatro perfiles Dickson con FFT, pero la comprobación directa en pantalla descrita arriba se hizo con un perfil sin filtro. Esta evidencia no demuestra estabilidad sostenida ni verifica la presentación de proyectos mixtos, y no resuelve el fallo intermitente OpenGL documentado en `diagnostico_contextos_opengl_06071.md`.
