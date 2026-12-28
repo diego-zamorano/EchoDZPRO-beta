@@ -1,3 +1,0 @@
-# Validation v1.07
-
-Python 3.13.5 x64 Linux. Initial run: 268 passed, 3 skips (2 Qt modules unavailable, MATLAB reference env not provided). Both real acquisitions enabled. 31 new headless synthetic viewer cases plus one actual Dickson test-adapter case passed. Qt: 18 individual cases not executed (7 probe + 11 main). Windows packaging and clean graphical dependency installation pending. No private acquisitions in ZIP. Final extracted-archive regression with both real acquisitions and original MATLAB reference: 269 passed, 0 failed, 2 Qt modules skipped in 27.65 s. All 237 prior core cases plus 32 new cases passed. This report is the only change after the extracted-archive run. Syntax compilation and ZIP CRC passed.

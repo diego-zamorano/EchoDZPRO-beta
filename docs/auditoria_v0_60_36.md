@@ -1,9 +1,0 @@
-# v0.60.36 — Fuentes para superficies 3D
-
-La interpolación requiere al menos dos líneas y no admite dos horizontes seleccionados del mismo perfil. La comprobación de identidades se aplica en la interfaz y en el cálculo cuando se entregan identidades de fuente. Se sigue seleccionando explícitamente un segmento continuo por horizonte y se rechazan las líneas con discontinuidades conocidas. El umbral de arista limita distancias, pero no garantiza identificar todos los huecos ni verifica que los horizontes correspondan a la misma superficie; el usuario sigue debiendo confirmar esa interpretación y la referencia vertical. Identidades de perfil distintas tampoco demuestran que se trate de adquisiciones independientes.
-
-Antes del cambio se ejecutaron 11 pruebas de superficies. Después pasaron 15 pruebas de cálculo e interfaz, incluyendo rechazo de una línea y perfiles repetidos, segmentos, referencias, cancelación y un picking manual real. La segunda línea para la prueba con el picking real es sintética; no se ha validado una superficie geológica con varios perfiles reales.
-
-La regresión adicional de horizontes multimodales, exportación, actualización de cámara y selector 2D registró 25 aprobaciones con RSD, sísmica y GPR reales configurados. Un primer intento de esta batería no se ejecutó porque se indicó un nombre de archivo de prueba inexistente; se corrigió el comando. Pyqtgraph emitió una advertencia de desconexión al finalizar.
-
-El portable Windows pasó `Verify_Windows.bat`, el diagnóstico sintético de framebuffer 3D y una prueba del proceso 3D empaquetado con cámara, cursor y perfil activo. No se verificó la presentación del compositor ni la ejecución en otro equipo. La protección de perfiles se probó en el código fuente con Qt y VTK, no mediante interacción manual en el ejecutable portable.

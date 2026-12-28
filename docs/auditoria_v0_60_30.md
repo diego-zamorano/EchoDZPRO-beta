@@ -1,5 +1,0 @@
-# v0.60.30 — Identidad de SideVu en escenas mixtas
-
-Cuando se eligió un RSD SideVu desde un proyecto con sísmica activa, la proyección 3D podía quedar asociada al perfil activo de otra modalidad. Esto afectaba la selección de perfil y la visibilidad del cursor 2D. La proyección ahora referencia una trayectoria SideVu de la grabación elegida que forme parte de la escena. Si no existe una identidad inequívoca, no se atribuye la capa a un perfil distinto. Los datos originales y la proyección numérica no cambian. La lectura de escenas antiguas sin identidad conserva una asociación solo cuando el perfil activo es SideVu.
-
-Incluye la corrección de la v0.60.29 para actualizar la referencia visual al cambiar de capas y no incluir un nivel de agua oculto en la leyenda de un PNG. La prueba de regresión con RSD y sísmica reales verifica la identidad de ambos lados, los candidatos de selección, la visibilidad del cursor, el cambio confirmado a SideVu y los hashes originales. El visor sigue siendo experimental.

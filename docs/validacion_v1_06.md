@@ -1,3 +1,0 @@
-# Validation v1.06
-
-Python 3.13.5 x64, Linux. Test environment lacked PySide6, pyqtgraph and pytest-qt. First run: 236 passed, one failure from the stale version assertion, two Qt modules skipped. The assertion was updated for this release. New headless controller tests: 30 passed. Final accumulated run from extracted release ZIP: 237 passed, 0 failed, 2 Qt modules skipped, 26.10 s (207 previous + 30 new). The final archive differs from that tested only in this validation report. Qt: 7 legacy + 8 new cases unexecuted; Windows packaging and clean dependency installation pending. Real acquisition regressions enabled through environment variables, no private recordings bundled. The actual channels in RSD are not decoded in v1.06.

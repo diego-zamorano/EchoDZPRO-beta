@@ -1,7 +1,0 @@
-# v0.32 - Interpretación manual y Smart
-
-Se agruparon los hitos .30 a .32 porque la interfaz y los algoritmos previos ya admitían ambos modos. Se considera cubierta la auditoría básica .29 de lectura, navegación, ganancias y regresión con los datos disponibles y la comprobación del mapa por el usuario. Permanecen abiertos para la paridad científica el origen físico de las amplitudes de los DAT 2026 y la reproducción exacta del RSD histórico 1254. No se corrigen ni reinterpretan exportaciones automáticamente.
-
-Ctrl+Z y Ctrl+Shift+Z editan hasta cien estados de anclas mientras haya un borrador. Esc cancela. Enter acepta la previsualización. Se preservan las claves nativas y los huecos. Guardar permite elegir todos los horizontes o solo el activo. Un archivo individual se identifica con el formato EchoDZPRO horizon, versión 1, y conserva la estructura de fila y la huella del esquema existente. Los lectores antiguos rechazan ese nuevo tipo. Se añade un horizonte con ID nuevo salvo P1 batimétrico, que solo se restaura en un fondo vacío sin bloqueo. Los archivos de catálogo mantienen su estructura.
-
-Windows. Base de 704 pruebas aprobadas. La primera regresión dio cuatro errores al validar el estado parcial de la matriz. Tras ajustar la validación se aprobaron 713 pruebas en 74,80 s sin omisiones y otras 16 seleccionadas en Qt nativo. Arranque gráfico correcto. No se certifican MAT RSD ni paridad completa de Smart con MATLAB.

@@ -1,2 +1,0 @@
-# v0.24\n\nMixed CRS map frame, bounded screen-space selection, overview, independent session states. Unknown CRS is not assigned. Qt/Windows and online tiles pending.\n
-Core regression: 565 passed in 37.60s (real RSD 1254, Dickson TXT, MATLAB reference configured). Qt tests not executed. Three new tests.\n

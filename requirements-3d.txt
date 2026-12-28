@@ -1,9 +1,0 @@
-# Optional 3D navigation viewer, pinned for the Windows build.
-vtk==9.5.2
-matplotlib==3.10.7
-contourpy==1.3.3
-cycler==0.12.1
-fonttools==4.60.1
-kiwisolver==1.4.9
-python-dateutil==2.9.0.post0
-six==1.17.0

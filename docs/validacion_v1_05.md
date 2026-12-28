@@ -1,5 +1,0 @@
-# Validación v1.05
-
-Entorno ejecutado: Python 3.13.5 Linux. Regresión acumulativa: 207 casos aprobados, 0 fallos, 26.85 s (162 anteriores, 44 nuevos de proyectos/Undo/Redo sintéticos, 1 integración real de proyecto TXT). Variables ECHODZPRO_MATLAB_REFERENCE, ECHODZPRO_TEST_RSD y ECHODZPRO_TEST_TXT configuradas. Se verificó el ZIP MATLAB y sus 948 módulos; no se ejecutó MATLAB. RSD real: preflight, hash y lectura mapeada. TXT real: adaptador de prueba independiente (no lector de producción), guardado y reapertura con picks artificiales, undo/redo, conservación de huecos y bytes de amplitud.
-
-Pruebas Qt (7 casos previstos) excluidas explícitamente por ausencia de PySide6/PyQtGraph/pytest-qt. Empaquetado Windows y CI remoto no ejecutados. El núcleo v1.05 no constituye aceptación gráfica ni validación de lectores reales RSD. Los datos privados no se incluyen. Los atajos Ctrl+Z y Ctrl+Shift+Z quedan pendientes de integración. La recuperación automática ante caída abrupta está fuera del alcance de esta entrega.

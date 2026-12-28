@@ -1,7 +1,0 @@
-# v1.19.3 — RSD integer-memory hotfix
-
-- Python 3.13.5, Linux: 441 passed, 9 skipped (optional acquisition/reference paths not configured), 47.45 s. The initial run failed one new synthetic fixture due to bytes(range(n)) with n > 256; fixed fixture and reran entire suite.
-- Three new cases cover a large recording estimate and 16-bit/3-byte padded native profiles at the budget boundary.
-- Separate real acquisition test (179,292,225 bytes): channel 19 Traditional 50 kHz, 2,315 pulses; channel 20 Traditional 200 kHz, 40,971 pulses. Max 2,048 samples per pulse. Both import successfully with original 1 GiB budget. Estimate 660.177 MiB; retained estimate 274.765 MiB. Observed process peak RSS 606.738 MiB (Linux, including the independent index and render test; not a Windows measurement). Index and import and preview took 6.12 s in this environment. Three native pulses per channel compared against payload, masks tested, both previews finite, SHA-256 verified unchanged.
-- No changes to native sample interpretation, project schema, GUI or CRS. The memory estimate covers profile arrays and allowance for metadata only, not existing project, index, GUI, or total process memory; very large imports may still fail. Disk-backed arrays and global RAM budgeting remain pending.
-- Qt unavailable in this environment; 38 existing GUI tests and smoke pending. No Windows GUI performance measurement. No raw acquisition included.

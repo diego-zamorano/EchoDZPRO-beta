@@ -1,7 +1,0 @@
-# v0.60.81 — controles de perfiles en el visor 3D experimental
-
-Los menús contextuales permiten controlar nombres y tracks por perfil y categoría. Las etiquetas se colocan usando navegación existente y siguen la visibilidad y opacidad de la capa. El nombre local se distingue del archivo original en Profile information; no renombra la adquisición. Los controles de tracks conservan la solicitud del usuario cuando una referencia vertical incompatible impide mostrarlos. Las superposiciones horizontales simbólicas sobre SideVu o sonar no establecen una altura o datum comunes y no habilitan mediciones 3D entre marcos diferentes.
-
-Se verificaron selección y medición en GUI, etiquetas, tracks y nivel de agua: 34 pruebas aprobadas y una omitida por no estar configurado el RSD real en ese conjunto. La selección se valida contra la navegación completa aunque la geometría adaptativa represente varios intervalos con un solo segmento. También se ensayaron cuatro TXT sísmicos reales de Dickson con FFT 100–700 y dos RSD con 256 trazas por canal; estos ensayos no equivalen a una aceptación completa del ejecutable distribuido ni de todos los marcos de terreno y agua.
-
-El desplazamiento vertical individual permanece como prototipo no integrado. Las etiquetas locales no se exportan en escenas ZIP. Siguen pendientes la integración incremental de SideVu, más pruebas de referencias verticales, estabilidad y la comparación completa con los controles de SonarDZPRO. El visor sigue siendo experimental; no se han modificado las adquisiciones originales.

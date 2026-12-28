@@ -1,7 +1,0 @@
-# Prueba visual de proyecto mixto 3D — v0.60.75
-
-En Windows se abrió el ejecutable portable 0.60.75 y se importaron completos el RSD `12MAR24-1523-01.RSD`, el TXT sísmico `Dickson2018-11-21_17-29-46to18-20-09_cut2.txt`, el GPR `Data_2024-12-02_14-56-58.txt` y el par ReflexW `CIPRE_T08_162732.99T/99R`. Se confirmaron los parámetros GPR presentados por la aplicación (1024 muestras, 12,5 ns) y se seleccionó WGS84 / UTM 18 Sur para CIPRE, según la indicación previa del usuario. El GPR usa tiempo instrumental y no se interpretó el delay aéreo como topografía.
-
-El visor maximizado abrió la cortina aérea y el árbol presentó las cuatro modalidades; activar sísmica y sonar mostró sus cortinas con avisos de referencias distintas. Al activar el GPR desde el radar aéreo, la vista quedó vacía: el botón Reset camera permitió enfocarlo y ver su cortina. Esto es un fallo de encuadre automático por investigar. Las adquisiciones están geográficamente alejadas y se usaron solo para comprobar la aplicación, sin interpretación geológica conjunta. La sesión temporal se descartó sin guardarla.
-
-Esta prueba no mide la fluidez, no valida profundidad absoluta ni prueba todas las opciones de escena, procesamiento o exportación. Una evaluación posterior debe repetirla después de corregir el encuadre. El error lateral de la geometría reducida de cortinas se investiga por separado en `diagnostico_error_lateral_texturas_06075.md`.

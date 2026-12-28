@@ -1,9 +1,0 @@
-# v1.15 — RSD projects and offline maps
-
-## Design
-A multi-file import is one atomic transaction. Source hashes distinguish recordings, channel identities remain unchanged; entry IDs use a file prefix to avoid collisions. Reopen verifies SHA-256 and profile fingerprints through schema 2 (schema 1 is still supported by the generic project loader). Each original recording is decoded once per reopen. The same estimated 1 GiB working matrix/metadata budget applies cumulatively; old session, index, GUI and interpreter overhead are excluded. No silent decimation.
-
-The map uses original coordinates and splits lines on missing points. Native RSD angular coordinates are comparable for preview only; datum remains unknown. Other unknown CRSs are isolated by source. Red padded bounding box encloses valid coordinates of visible pings; it is not a geographic swath or measured extent. Click proximity is in native coordinate units (not geodesic). Ties prefer the active profile. Green/red endpoints indicate first/last valid GPS. Large map is modal; clicking selects the nearest track and recenters the profile. Direct rectangle dragging, user markers/waypoints, basemaps, source relocation UI and out-of-core projects remain pending.
-
-## Validation
-Python 3.13.5, Linux: 398 core tests passed, zero failures/skips (71.86 s), including six new synthetic multi-file and map-model cases. The full original RSD (375,849,228 bytes, SHA-256 08c52befce8f3850ee98f7bc42a4b9942f3627b4f5d0fe7474bc019243322bcd), real TXT and MATLAB ZIP were supplied to the optional regression tests. These tests do not constitute an end-to-end multi-real-recording import or executed MATLAB parity test. All 63 Python files parsed successfully. Qt modules were excluded because PySide6/PyQtGraph are unavailable here; the new GUI integration test must run on Windows.

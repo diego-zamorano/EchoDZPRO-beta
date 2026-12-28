@@ -1,3 +1,0 @@
-# v1.07.2 — validación local
-
-Python 3.13.5, Linux. 283 casos del núcleo aprobados, incluidos los diez nuevos casos de navegación y estructura UI. Se proporcionaron las rutas de la referencia MATLAB y de los dos archivos reales de regresión. Dos módulos de pruebas Qt omitidos al no disponer de PySide6 (22 casos gráficos definidos; no contabilizados como aprobados). Windows y empaquetado pendientes. El informe previo de v1.07 contiene fallos SourceChanged y errores con nombres de fixtures binarios extensos; la corrección v1.07.1 se mantiene y se asignan IDs cortos a los 30 casos de detección. La causa precisa de los 12 errores adicionales no está demostrada.

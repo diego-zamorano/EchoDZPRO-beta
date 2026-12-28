@@ -1,9 +1,0 @@
-# EchoDZPRO v0.58 — validación en curso
-
-La candidata habilita horizontes manuales y Smart Picking para radar aéreo en tiempo instrumental en nanosegundos. La edición y las curvas de picking se deshabilitan temporalmente en la vista relativa a la superficie. Las referencias de superficie y los horizontes son independientes.
-
-En radar aéreo se ofrecen filtros por traza de eliminación de DC, Dewow, pasabandas FFT y Butterworth, AGC y ganancias manual, lineal y exponencial. Los parámetros temporales usan ns y los cortes frecuenciales MHz. Las operaciones espaciales y deconvoluciones aéreas no están habilitadas. Los retardos individuales ReflexW aún no se aplican al eje.
-
-La exportación PNG y NPZ usa la rejilla instrumental nativa, incluso si se visualiza una vista relativa. El procesamiento se aplica por bloques. El NPZ contiene amplitudes, máscara, identidad y coordenadas temporales. La exportación geográfica exige un CRS explícito. Las pruebas deben distinguir la información de origen de una interpretación elegida por el usuario.
-
-Se ejecutaron pruebas sintéticas de señales, máscaras e identidad y una prueba con un AD1 real de 8192 por 3187 muestras. La exportación y relectura NPZ comprobó amplitudes con ganancia 2, máscara, IDs y tiempo instrumental; también se verificó el PNG y el hash inalterado del archivo de entrada. El ejecutable de la candidata extraída pasó las pruebas automáticas de la demostración. La correspondencia física traza a traza de un CSV y la posición de la superficie requieren validación independiente. La regresión acumulada de la copia fija en Windows con Python 3.13.5 y Qt nativo aprobó 1107 pruebas en 270.26 segundos. Una prueba adicional Qt de picking negativo pasó por separado después de congelar la copia. El ejecutable candidato leyó un AD1 real y conservó el hash de origen.

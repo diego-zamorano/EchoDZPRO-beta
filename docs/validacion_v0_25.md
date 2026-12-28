@@ -1,9 +1,0 @@
-# EchoDZPRO v0.25 — Non-destructive seismic Cut
-
-Cut & Merge > Cut seismic interval uses the visible trace range as the initial selection, then requests first and last retained traces (1-based, inclusive). Original mode retains the current original amplitude array and the existing Layers stack. Filtered mode bakes the visible elementary pointwise gain/offset stack into the selected samples, then starts a fresh Layers stack. The source recording is unchanged. TraceKey identities, valid mask, sample/time axes, GPS and the retained picks are preserved. Annotations are clipped/rebased to the retained interval. History records a reversible Cut and the project schema 5 stores a replay recipe plus original fingerprint; source files are still required. Existing schema 1–4 projects continue to load. Cut currently supports only seismic profiles and proper contiguous intervals. The interactive map rectangle selection, export of a standalone cut file, asynchronous cancellation for Cut, general QC masks and Merge are not implemented. Large cuts may be refused due to conservative shared memory accounting, including reserved history snapshots. The display resets on cut/undo/redo to avoid stale trace ranges.
-
-## Validation
-- 570 core tests passed in 39.32 s; no core skips or failures. Real RSD 12MAR24-1254-02.RSD, Dickson TXT and MATLAB reference configured.
-- Five new automated tests: original subset/keys/annotations/undo-redo, filtered repeated cut and manifest roundtrip, invalid selection and memory rejection, manifest tamper rejection, real TXT subset and reopen.
-- Independent integration run: filtered 10-trace cut, project save/reopen, all resulting amplitudes, first original key and GPS (where available) matched for real ReflexW DAT/PAR, 01T/01R, SGY and BIN (assumed 7920 samples, 8000 Hz).
-- Qt/PySide6 unavailable in validation environment: Windows graphical behavior pending. No live map/network checks.

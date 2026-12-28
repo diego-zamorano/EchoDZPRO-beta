@@ -1,7 +1,0 @@
-# EchoDZPRO 0.60.43 — auditoría de desarrollo
-
-Esta entrega experimental agrega líneas de fondo registrado RSD con interpretación confirmada, colocación por perfil, superficie interpolada, medición y sección frente al terreno, referencia de agua compatible, selección de traza, y mejoras de metadatos de exportación y atribución. La cota constante del transductor, datum, nivel de agua y relación entre perfiles son declaraciones del usuario; no se estima movimiento por pulso ni se convierte datum. Las superficies interpoladas no son batimetría medida. Los huecos de fondo y GPS se conservan.
-
-La regresión amplia ejecutada durante el desarrollo comprendió 317 pruebas 3D aprobadas y 6 omitidas; posteriormente dos pruebas con picking sísmico manual y una prueba Esri con RSD real pasaron por separado. Una selección de regresión 2D dio 317 aprobadas y 10 omitidas, con pruebas adicionales de radar aéreo y picking ejecutadas después. Estos resultados corresponden a ejecuciones anteriores a los últimos ajustes y no sustituyen las comprobaciones de esta entrega. Las cotas empleadas en los ensayos de fondo y agua fueron sintéticas. No se ha validado una superficie batimétrica real ni la paridad completa con SonarDZPRO u OpendTect.
-
-El visor 3D continúa siendo experimental. Revisar las referencias de cada capa y contrastar con los datos originales antes de interpretar o exportar resultados. El ZIP portable y el comportamiento del ejecutable deben verificarse en Windows y en otro equipo antes de considerarlo estable.

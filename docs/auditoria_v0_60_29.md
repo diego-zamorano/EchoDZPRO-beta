@@ -1,5 +1,0 @@
-# v0.60.29 — Referencia 3D y captura
-
-La verificación manual del portable anterior mostró que, si no había un DEM y se cambiaba desde una capa sonar aislada a una cortina sísmica, el rótulo podía conservar la referencia sonar. El PNG repetía ese texto incorrecto. La corrección actualiza el aviso para la vista relativa incluso cuando no existe una capa de terreno. La prueba de regresión reproduce el cambio de capas y comprueba el aviso y los metadatos del PNG. También se corrigió la leyenda del PNG para que un nivel de agua oculto no figure como visible y se identificó explícitamente un plano de agua aislado. Las coordenadas, amplitudes y criterios de aislamiento no cambian.
-
-La captura VTK del portable v0.60.28 produjo un PNG con la cortina visible y 2156 × 1060 píxeles de contenido, pero la herramienta de captura del escritorio mostró negra el área OpenGL. Este resultado por sí solo no identifica si se debe a la captura de pantalla remota, al compositor o al visor; continúa pendiente la aceptación visual directa en otra máquina. El visor 3D sigue siendo experimental.

@@ -1,9 +1,0 @@
-# v0.60.23 — Diagnóstico aislado de render 3D
-
-Se incorpora `Herramientas/Diagnose_3D.bat`, que ejecuta un proceso independiente con una escena sintética y comprueba el framebuffer Qt/VTK. El informe incluye dimensiones, cantidad de colores y los datos del controlador OpenGL disponibles. No abre proyectos, no usa Internet y no modifica adquisiciones. Una aprobación confirma únicamente que ese framebuffer sintético contiene imagen; no verifica la captura del escritorio, todos los controladores ni la corrección científica.
-
-En la inspección de la 0.60.22, la interfaz empaquetada abrió un DEM e imagen sintéticos y exportó la malla y un nivel de agua de prueba. Una captura externa del viewport apareció negra, pero una renderización independiente de la escena exportada y un framebuffer Qt/VTK en desarrollo contenían imagen. La causa exacta de la captura negra sigue sin confirmarse. Ver `validacion_3d_empaquetado_06022.md`.
-
-Se corrigió además el texto que se mostraba al volver a activar un terreno texturizado: identifica el muestreo en la malla de visualización y aclara que las alturas interpoladas no son mediciones nuevas. El visor 3D sigue siendo experimental; las superficies, referencias y el uso en un segundo equipo requieren validación adicional.
-
-Validación en este equipo: el diagnóstico ejecutado desde el portable aprobó con framebuffer 1086 × 530 y 57.408 colores RGB, en AMD Radeon Graphics con OpenGL 4.6. El diagnóstico no confirma la presentación del compositor de Windows. También pasaron 20 pruebas seleccionadas de interfaz, terreno, diagnóstico e inventario; una prueba se omitió por falta del ZIP histórico. El ejecutable abrió y cerró una escena sintética y superó la verificación portátil automatizada. La batería completa 3D previa de la 0.60.22 registró 250 aprobadas; no se repitió completa para este cambio acotado.

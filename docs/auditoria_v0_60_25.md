@@ -1,9 +1,0 @@
-# v0.60.25 — Selección de trazas desde cortinas 3D
-
-Al activar `Select profile` y pulsar una cortina, el visor puede centrar el perfil 2D conectado en la traza correspondiente. Las cortinas sísmicas, Traditional/ClearVu, GPR y radar aéreo transportan los índices de traza originales por vértice, también en capas procesadas. Antes de centrar, el proceso 2D valida los índices y las coordenadas contra la instantánea del proyecto y limita la búsqueda a un tramo de navegación continuo. El cambio a otro perfil conserva la confirmación existente.
-
-Si hay un cruce ambiguo, un hueco, una posición repetida indistinguible o no se puede resolver la traza con seguridad, se selecciona el perfil sin adivinar el centro. Cuando faltan índices, se recurre a una búsqueda conservadora por XY. Las cortinas aéreas alineadas al DEM pueden contener vértices interpolados sin identidad de traza y usan esa búsqueda conservadora. Los índices se incluyen en VTP junto con las amplitudes y coordenadas, sin alterar las adquisiciones.
-
-Validación: 260 pruebas 3D aprobaron con archivos reales de RSD, sísmica, GPR y radar aéreo configurados. La prueba de VTK seleccionó una cortina sintética; otra resolvió con índices una traza de una cortina RSD real y verificó el hash original. Las pruebas de exportación compararon índice, coordenada y amplitud tras la compactación de la malla. El clic preciso aún no se ha comprobado en todas las modalidades reales ni manualmente en el ejecutable. El visor continúa experimental y la presentación del viewport empaquetado y el uso en otro equipo siguen pendientes de aceptación directa.
-
-El portable compilado abrió y cerró una escena sintética y aprobó el diagnóstico 3D y la verificación general de Windows en este equipo. La ruta nueva de selección no se ejercitó interactivamente en ese ejecutable.
