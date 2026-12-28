@@ -1,15 +1,15 @@
 # EchoDZPRO (beta)
 
-**Desarrollado por Diego Zamorano y el Dr. Andrés Rivera, Universidad de Chile.**
+**Developed by Diego Zamorano and Dr. Andrés Rivera, Universidad de Chile.**
 
-EchoDZPRO es un programa para visualizar, procesar e interpretar perfiles de sonar, sísmica acústica y radar.
+EchoDZPRO is a program for viewing, processing, and interpreting sonar, acoustic seismic, and radar profiles.
 
-## Descargar para Windows
+## Download for Windows
 
-**[Descargar EchoDZPRO v0.66](https://github.com/diego-zamorano/EchoDZPRO-beta/releases/download/v0.66/EchoDZPRO_v0_66_Windows_x64.zip)**
+**[Download EchoDZPRO v0.66](https://github.com/diego-zamorano/EchoDZPRO-beta/releases/download/v0.66/EchoDZPRO_v0_66_Windows_x64.zip)**
 
-1. Descarga y descomprime el archivo ZIP completo.
-2. Abre la carpeta resultante y haz doble clic en **EchoDZPRO_v0.66.exe**.
-3. Mantén las carpetas auxiliares junto al ejecutable.
+1. Download and extract the complete ZIP file.
+2. Open the extracted folder and double-click **EchoDZPRO_v0.66.exe**.
+3. Keep the `_internal` folder alongside the executable.
 
-No necesitas instalar Python ni MATLAB. El programa está en fase beta y su visualizador 3D es experimental.
+Python and MATLAB are not required. The program is in beta, and its 3D viewer is experimental.
