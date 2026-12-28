@@ -1,5 +1,13 @@
 # EchoDZPRO (beta)
 
+**Desarrollado por Diego Zamorano y el Dr. Andrés Rivera, Universidad de Chile.**
+
+EchoDZPRO es una aplicación para visualizar, procesar e interpretar perfiles geofísicos de sonar, sísmica acústica y radar. Permite trabajar con perfiles en 2D, aplicar filtros y ganancias, interpretar reflectores, consultar recorridos georreferenciados y explorar datos en un visor 3D experimental. El proyecto está en fase beta y sus resultados deben revisarse de acuerdo con las características de cada adquisición y las limitaciones documentadas.
+
+**Developed by Diego Zamorano and Dr. Andrés Rivera, Universidad de Chile.**
+
+EchoDZPRO is an application for viewing, processing and interpreting sonar, acoustic seismic and radar profiles. It supports 2D visualization, filters and gain, reflector interpretation, georeferenced tracks and an experimental 3D viewer. The project is in beta; results should be reviewed against the acquisition characteristics and documented limitations.
+
 Current version: **0.66**. EchoDZPRO is a Windows application for visualizing and processing sonar, acoustic seismic and radar profiles. The 3D viewer is experimental; review the limitations and validation notes in [docs/auditoria_v0_66.md](docs/auditoria_v0_66.md).
 
 En la distribución Windows, `Herramientas/Diagnose_3D.bat` ejecuta un diagnóstico sintético aislado del framebuffer 3D y guarda un informe temporal. La prueba no confirma la presentación en pantalla ni valida las interpretaciones científicas.
@@ -33,7 +41,7 @@ GPR horizons use instrument time in ns. Use two or more Smart Picking anchors an
 
 Use File > Export on a GPR recording for the full native PNG, scientific NPZ arrays, GPS or interpretation products. Use Picking > Settings > Export Picking for a selected horizon. Vertical pick values are instrument time in ns. See docs/validacion_v0_54.md.
 
-For the Windows candidate, extract the entire ZIP and double-click EchoDZPRO_v0.64.exe. Keep the _internal folder beside it. Run Verify_Windows.bat for an offline scientific and graphical startup check. The report is written to the Windows temporary directory. The check does not require a recording.
+For the Windows candidate, extract the entire ZIP and double-click EchoDZPRO_v0.66.exe. Keep the _internal folder beside it. The application does not require a recording to start.
 
 To rebuild from source, use Build_Windows.bat with Python 3.13.5 x64. The default build environment is .build-env. Set ECHO_BUILD_ENV to use a separate dedicated environment.
 
