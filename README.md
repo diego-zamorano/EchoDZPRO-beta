@@ -1,8 +1,10 @@
-# EchoDZPRO v0.60.58 3D prototype
+# EchoDZPRO (beta)
+
+Current version: **0.66**. EchoDZPRO is a Windows application for visualizing and processing sonar, acoustic seismic and radar profiles. The 3D viewer is experimental; review the limitations and validation notes in [docs/auditoria_v0_66.md](docs/auditoria_v0_66.md).
 
 En la distribución Windows, `Herramientas/Diagnose_3D.bat` ejecuta un diagnóstico sintético aislado del framebuffer 3D y guarda un informe temporal. La prueba no confirma la presentación en pantalla ni valida las interpretaciones científicas.
 
-On Windows, open `EchoDZPRO_v0.64.exe` for the graphical application without a console. `EchoDZPRO-CLI.exe` is provided separately for diagnostic commands and the verification script.
+On Windows, open `EchoDZPRO_v0.66.exe` for the graphical application without a console. `EchoDZPRO-CLI.exe` is included in the internal folder for diagnostic commands.
 
 The 2D application remains a candidate pending full user acceptance. This release
 adds an experimental, separate-process 3D viewer with navigation, profile curtains,
