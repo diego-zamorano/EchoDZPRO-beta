@@ -4,9 +4,9 @@ Developed by Diego Zamorano and Dr. Andrés Rivera, Universidad de Chile.
 
 EchoDZPRO is a portable Windows application for viewing, processing and interpreting sonar, acoustic seismic and radar profiles in 2D and 3D.
 
-[Download EchoDZPRO v0.75 for Windows](https://github.com/diego-zamorano/EchoDZPRO-beta/releases/tag/v0.75)
+[Download EchoDZPRO v0.76 for Windows](https://github.com/diego-zamorano/EchoDZPRO-beta/releases/tag/v0.76)
 
-Extract the ZIP and run `EchoDZPRO_v0.75.exe`. Keep the `_internal` folder alongside the executable.
+Extract the ZIP and run `EchoDZPRO_v0.76.exe`. Keep the `_internal` folder alongside the executable.
 
 ## Supported input formats
 
