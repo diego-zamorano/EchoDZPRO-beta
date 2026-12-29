@@ -1,15 +1,27 @@
 # EchoDZPRO (beta)
 
-**Developed by Diego Zamorano and Dr. Andrés Rivera, Universidad de Chile.**
+Developed by Diego Zamorano and Dr. Andrés Rivera, Universidad de Chile.
 
-EchoDZPRO is a program for viewing, processing, and interpreting sonar, acoustic seismic, and radar profiles.
+EchoDZPRO is a portable Windows application for viewing, processing and interpreting sonar, acoustic seismic and radar profiles in 2D and 3D.
 
-## Download for Windows
+[Download EchoDZPRO v0.72 for Windows](https://github.com/diego-zamorano/EchoDZPRO-beta/releases/latest)
 
-**[Download EchoDZPRO v0.68](https://github.com/diego-zamorano/EchoDZPRO-beta/releases/download/v0.68/EchoDZPRO_v0_68_Windows_x64.zip)**
+Extract the ZIP and run `EchoDZPRO_v0.72.exe`. Keep the `_internal` folder alongside the executable.
 
-1. Download and extract the complete ZIP file.
-2. Open the extracted folder and double-click **EchoDZPRO_v0.68.exe**.
-3. Keep the `_internal` folder alongside the executable.
+## Supported input formats
 
-Python and MATLAB are not required. The program is in beta, and its 3D viewer is experimental.
+- Garmin sonar recordings (`.rsd`), including Traditional, ClearVü and SideVü channels where available.
+- Acoustic seismic recordings including SEG-Y (`.sgy`, `.segy`, `.seg`), supported text and binary recordings (`.txt`, `.dat`, `.bin`, `.par`), and supported ReflexW paired files (`.??t`, `.??r`).
+- Ground radar text (`.txt`) and supported airborne radar recordings (`.ad1.bin`, `.ad2.bin`).
+
+Compatibility depends on the file variant, channel and available metadata. The 3D viewer is experimental.
+
+## Examples
+
+Profile viewer
+
+![EchoDZPRO profile viewer](images/profile.png)
+
+3D visualization of acoustic seismic profiles
+
+![EchoDZPRO 3D viewer](images/3d-view.png)
